@@ -10,6 +10,7 @@ It uses a local model through Ollama, or an API model through any OpenAI-compati
 - Reads, writes, and lists files anywhere your user account can access.
 - Runs tools in a loop: the model asks for a tool, JARVIS runs it, and the model reads the result.
 - Works in one-shot mode, in an interactive chat, or in a local web UI.
+- Creates, saves, and runs sub-agents with their own instructions, tools, and optional model.
 
 ## Requirements
 
@@ -124,6 +125,7 @@ Real environment variables take priority over values in `.env`.
 | `JARVIS_COMMAND_TIMEOUT_SECONDS` | `120` | Default shell command timeout. A tool call can set `timeout_seconds` from 1 to 600. |
 | `JARVIS_MAX_OUTPUT_CHARS` | `30000` | Maximum stdout size and maximum stderr size kept from a command. |
 | `JARVIS_MAX_FILE_CHARS` | `200000` | Maximum characters returned by `read_file`. |
+| `JARVIS_SUBAGENTS_FILE` | `~/.jarvis/subagents.json` | File that stores saved sub-agents. A relative path uses the working directory. |
 
 Command-line options:
 
@@ -153,8 +155,9 @@ It prints an address such as `http://127.0.0.1:4317/`. Open it in your browser.
 
 - The page uses the same agent, tools, config, and working directory as the terminal chat.
 - Each tool call shows its name, arguments, result, and run time.
-- The right panel shows the model, the setup check results, and session stats.
-- `New chat` clears the conversation history and the session stats.
+- The right panel shows the model, saved sub-agents, the setup check results, and session stats.
+- Use the `SUB-AGENTS` card to create or delete a sub-agent. It lists each saved sub-agent with its tools and model.
+- `New chat` clears the conversation history and the session stats. Saved sub-agents are kept.
 
 The server listens on `127.0.0.1` only. Other computers on your network cannot reach it.
 Press `Ctrl+C` in the terminal to stop it.
@@ -167,12 +170,39 @@ jarvis --ui --port 8080
 
 Do not expose this port to the public internet. The page can run shell commands with your user permissions.
 
+## Sub-agents
+
+A sub-agent is a saved helper with its own name, description, instructions, and tool list. It can also use a different model.
+JARVIS can create and run sub-agents for focused tasks, and the web UI has a `SUB-AGENTS` card for the same job.
+
+Ask JARVIS to create one in the terminal or in the web UI:
+
+```text
+Create a sub-agent named researcher that reads files, finds facts, and reports them with file names and line numbers.
+```
+
+Or create one in the web UI `SUB-AGENTS` card. Fill in the name, description, and instructions. Pick the tools and, if you want, a model.
+
+Saved sub-agents are kept in `~/.jarvis/subagents.json` across sessions. Set `JARVIS_SUBAGENTS_FILE` to use another file.
+
+How sub-agents work:
+
+- `run_subagent` starts the sub-agent in a fresh conversation. It does not see the main chat history.
+- The sub-agent gets only the tools selected for it, from `shell`, `read_file`, `write_file`, and `list_dir`.
+- A sub-agent cannot create or run other sub-agents. This prevents loops.
+- A sub-agent uses the main model unless you set a model for it.
+- The main agent gets the sub-agent's final reply, the number of steps, and the names of the tools it used.
+- Sub-agent tool calls run with your user permissions, like all other tools.
+
+You can list, run, and delete sub-agents with the sub-agent tools. The main agent uses them when you ask. In the terminal chat, `/agents` lists the saved sub-agents.
+
 ## Chat commands
 
 Inside the interactive chat:
 
 - `/help` shows the commands and examples.
 - `/status` shows the provider, model, endpoint, and working directory.
+- `/agents` lists the saved sub-agents.
 - `/clear` clears the conversation history.
 - `/exit` quits.
 
@@ -184,6 +214,10 @@ Inside the interactive chat:
 | `read_file` | Reads a text file, optionally from `start_line` to `end_line`. |
 | `write_file` | Creates or overwrites a file and creates parent directories if needed. |
 | `list_dir` | Lists files and folders in a directory. |
+| `create_subagent` | Saves a new sub-agent with a name, description, instructions, optional tool list, and optional model. |
+| `list_subagents` | Lists the saved sub-agents. |
+| `delete_subagent` | Deletes a saved sub-agent by name. |
+| `run_subagent` | Runs a saved sub-agent on one task in a fresh conversation and returns its final reply. |
 
 All tools run without a confirmation prompt. This is a full-access agent.
 
@@ -201,7 +235,7 @@ All tools run without a confirmation prompt. This is a full-access agent.
 npm test
 ```
 
-The tests use a fake model, a temp directory, and real local file and shell tools. They do not need Ollama or an API key. The web UI tests start the local server on a free port and call it with HTTP requests.
+The tests use a fake model, a temp directory, and real local file and shell tools. They do not need Ollama or an API key. The sub-agent tests use a temp sub-agent file and check the saved file, the tool limits, and the parent and sub-agent model calls. The web UI tests start the local server on a free port and call it with HTTP requests.
 
 ## How it works
 
@@ -209,6 +243,7 @@ The tests use a fake model, a temp directory, and real local file and shell tool
 2. If the model asks for a tool, JARVIS runs it on your PC.
 3. The tool result goes back to the model.
 4. Steps 2 and 3 repeat until the model gives a final answer or `JARVIS_MAX_STEPS` is reached.
+5. When the model calls `run_subagent`, JARVIS runs a second agent loop for the sub-agent with its own instructions and tools, then returns the sub-agent's final reply as the tool result.
 
 ## License
 
