@@ -1,0 +1,288 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { loadConfig } from '../src/config.js';
+import { HELP_TEXT, main, parseArgs } from '../src/cli.js';
+import { DEFAULT_UI_PORT, startUiServer } from '../src/ui.js';
+
+function jsonReply(data) {
+  return { ok: true, status: 200, text: async () => JSON.stringify(data) };
+}
+
+function listReply(ids) {
+  return jsonReply({
+    object: 'list',
+    data: ids.map((id) => ({ id, object: 'model' })),
+  });
+}
+
+function makeModelFetch({ models = ['qwen2.5-coder:7b'], replies = [] } = {}) {
+  const calls = [];
+  const fetchImpl = async (url, options = {}) => {
+    const method = (options.method || 'GET').toUpperCase();
+    calls.push({ url, method, options, body: options.body ? JSON.parse(options.body) : null });
+    if (method === 'GET' && url.endsWith('/models')) return listReply(models);
+    const next = replies.shift();
+    if (!next) throw new Error('The fake model has no more replies.');
+    if (next instanceof Error) throw next;
+    return jsonReply(next);
+  };
+  fetchImpl.calls = calls;
+  return fetchImpl;
+}
+
+async function withUi(fn, { env = {}, setup } = {}) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-ui-test-'));
+  const config = loadConfig({ env, cwd: dir });
+  const fake = setup ? setup(config, dir) : makeModelFetch();
+  const ui = await startUiServer({ config, env, fetchImpl: fake, port: 0 });
+  try {
+    return await fn({ ui, fake, dir, config });
+  } finally {
+    await ui.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function getJson(url, options) {
+  const res = await fetch(url, options);
+  return { res, data: await res.json() };
+}
+
+function capture() {
+  let text = '';
+  const stream = {
+    write(chunk) {
+      text += chunk;
+      return true;
+    },
+  };
+  return {
+    stream,
+    get text() {
+      return text;
+    },
+  };
+}
+
+test('web UI serves the page on localhost with the chat, composer, and status panels', async () => {
+  await withUi(async ({ ui }) => {
+    assert.match(ui.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+    assert.equal(DEFAULT_UI_PORT, 4317);
+
+    const res = await fetch(ui.url);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /text\/html/);
+    const html = await res.text();
+    assert.match(html, /<title>JARVIS Linux<\/title>/);
+    assert.match(html, /id="stream"/);
+    assert.match(html, /id="input"/);
+    assert.match(html, /id="doctor"/);
+    assert.match(html, /\/api\/chat/);
+    assert.match(html, /\/api\/status/);
+    assert.doesNotMatch(html, /<\/script>\s*<\/script>/);
+  });
+});
+
+test('GET /api/status returns config, tools, doctor checks, and zero session stats', async () => {
+  await withUi(async ({ ui, fake }) => {
+    const { res, data } = await getJson(new URL('/api/status', ui.url));
+    assert.equal(res.status, 200);
+    assert.equal(data.version, '0.2.0');
+    assert.equal(data.config.provider, 'local');
+    assert.equal(data.config.model, 'qwen2.5-coder:7b');
+    assert.equal(data.config.baseUrl, 'http://127.0.0.1:11434/v1');
+    assert.deepEqual(data.tools, ['shell', 'read_file', 'write_file', 'list_dir']);
+    assert.equal(data.doctor.ok, true);
+    assert.deepEqual(
+      data.doctor.checks.map((check) => check.status),
+      ['pass', 'pass', 'pass', 'pass'],
+    );
+    assert.deepEqual(data.stats, { messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 });
+    assert.ok(fake.calls.some((call) => call.method === 'GET' && call.url.endsWith('/models')));
+  });
+});
+
+test('POST /api/chat runs the agent, shows tool calls, keeps history, and clears the session', async () => {
+  const replies = [
+    {
+      choices: [
+        {
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              {
+                id: 'call_ui_1',
+                type: 'function',
+                function: {
+                  name: 'shell',
+                  arguments: JSON.stringify({ command: `node -e "console.log('ui-shell-ok')"` }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+      usage: { total_tokens: 120 },
+    },
+    {
+      choices: [{ message: { role: 'assistant', content: 'I ran the command.' } }],
+      usage: { total_tokens: 45 },
+    },
+    {
+      choices: [{ message: { role: 'assistant', content: 'Second answer.' } }],
+      usage: { total_tokens: 30 },
+    },
+  ];
+
+  await withUi(
+    async ({ ui, fake, dir }) => {
+      const send = (message) =>
+        getJson(new URL('/api/chat', ui.url), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message }),
+        });
+
+      const first = await send('run the test command');
+      assert.equal(first.res.status, 200);
+      assert.equal(first.data.reply, 'I ran the command.');
+      assert.equal(first.data.steps, 2);
+      assert.equal(first.data.tools.length, 1);
+      assert.equal(first.data.tools[0].name, 'shell');
+      assert.equal(first.data.tools[0].arguments.command, `node -e "console.log('ui-shell-ok')"`);
+      assert.match(first.data.tools[0].result.stdout, /ui-shell-ok/);
+      assert.equal(first.data.tools[0].result.exit_code, 0);
+      assert.equal(typeof first.data.tools[0].duration_ms, 'number');
+      assert.deepEqual(first.data.stats, { messages: 1, toolCalls: 1, toolMs: first.data.stats.toolMs, tokens: 45 });
+      assert.ok(first.data.stats.toolMs >= 0);
+
+      const chatCalls = fake.calls.filter((call) => call.method === 'POST');
+      assert.equal(chatCalls.length, 2);
+      assert.equal(chatCalls[0].url, 'http://127.0.0.1:11434/v1/chat/completions');
+      assert.equal(chatCalls[0].body.messages[0].role, 'system');
+      assert.match(chatCalls[0].body.messages[0].content, /FULL ACCESS/);
+      assert.equal(chatCalls[0].body.messages[1].content, 'run the test command');
+      assert.equal(chatCalls[1].body.messages.at(-1).role, 'tool');
+      assert.match(chatCalls[1].body.messages.at(-1).content, /ui-shell-ok/);
+
+      const second = await send('and again');
+      assert.equal(second.res.status, 200);
+      assert.equal(second.data.reply, 'Second answer.');
+      const thirdCall = fake.calls.filter((call) => call.method === 'POST')[2];
+      assert.ok(thirdCall.body.messages.some((message) => message.role === 'user' && message.content === 'run the test command'));
+      assert.equal(second.data.stats.messages, 2);
+      assert.equal(second.data.stats.toolCalls, 1);
+      assert.equal(second.data.stats.tokens, 75);
+
+      const cleared = await getJson(new URL('/api/clear', ui.url), { method: 'POST' });
+      assert.equal(cleared.res.status, 200);
+      assert.deepEqual(cleared.data.stats, { messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 });
+      assert.equal(ui.state.history.length, 1);
+      assert.equal(ui.state.history[0].role, 'system');
+
+      const status = await getJson(new URL('/api/status', ui.url));
+      assert.deepEqual(status.data.stats, { messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 });
+      assert.ok(dir);
+    },
+    { setup: () => makeModelFetch({ replies }) },
+  );
+});
+
+test('POST /api/chat validates the request and reports model errors', async () => {
+  await withUi(
+    async ({ ui }) => {
+      const post = (body, contentType = 'application/json') =>
+        getJson(new URL('/api/chat', ui.url), {
+          method: 'POST',
+          headers: { 'Content-Type': contentType },
+          body,
+        });
+
+      const empty = await post(JSON.stringify({ message: '   ' }));
+      assert.equal(empty.res.status, 400);
+      assert.match(empty.data.error, /Message is empty/);
+
+      const badJson = await post('{not json');
+      assert.equal(badJson.res.status, 400);
+      assert.match(badJson.data.error, /not valid JSON/);
+
+      const noBody = await getJson(new URL('/api/chat', ui.url), { method: 'POST' });
+      assert.equal(noBody.res.status, 400);
+
+      const failed = await post(JSON.stringify({ message: 'hello' }));
+      assert.equal(failed.res.status, 502);
+      assert.match(failed.data.error, /local model/);
+      assert.match(failed.data.error, /ECONNREFUSED/);
+      assert.deepEqual(failed.data.tools, []);
+
+      const missing = await getJson(new URL('/api/nope', ui.url));
+      assert.equal(missing.res.status, 404);
+      assert.match(missing.data.error, /Not found/);
+    },
+    {
+      setup: () =>
+        makeModelFetch({
+          replies: [Object.assign(new TypeError('fetch failed'), { cause: new Error('connect ECONNREFUSED 127.0.0.1:11434') })],
+        }),
+    },
+  );
+});
+
+test('GET /api/doctor reports a failed setup check in the web UI', async () => {
+  await withUi(
+    async ({ ui }) => {
+      const { res, data } = await getJson(new URL('/api/doctor', ui.url));
+      assert.equal(res.status, 200);
+      assert.equal(data.ok, false);
+      const model = data.checks.find((check) => check.name === 'Configured model');
+      assert.equal(model.status, 'fail');
+      assert.ok(model.fix.some((line) => line.includes('ollama pull qwen2.5-coder:7b')));
+
+      const status = await getJson(new URL('/api/status', ui.url));
+      assert.equal(status.data.doctor.ok, false);
+    },
+    { setup: () => makeModelFetch({ models: ['llama3.2:latest'] }) },
+  );
+});
+
+test('--ui and --port parse, validate, and show in the help text', async () => {
+  const options = parseArgs(['--ui', '--port', '8080', '--provider', 'local']);
+  assert.equal(options.ui, true);
+  assert.equal(options.port, 8080);
+  assert.equal(options.provider, 'local');
+
+  const defaults = parseArgs(['--ui']);
+  assert.equal(defaults.ui, true);
+  assert.equal(defaults.port, null);
+
+  assert.throws(() => parseArgs(['--ui', '--port', 'abc']), /whole number from 0 to 65535/);
+  assert.throws(() => parseArgs(['--ui', '--port', '70000']), /whole number from 0 to 65535/);
+  assert.throws(() => parseArgs(['--port']), /needs a value/);
+
+  assert.match(HELP_TEXT, /--ui\s+Start the local web UI/);
+  assert.match(HELP_TEXT, /--port <number>\s+Port for the web UI \(default: 4317\)/);
+
+  const errorOutput = capture();
+  const code = await main(['--ui', 'do something'], {
+    env: {},
+    cwd: process.cwd(),
+    output: capture().stream,
+    errorOutput: errorOutput.stream,
+    loadEnv: false,
+  });
+  assert.equal(code, 1);
+  assert.match(errorOutput.text, /--ui cannot be used with a prompt/);
+});
+
+test('startUiServer rejects an invalid port and a missing config', async () => {
+  await assert.rejects(() => startUiServer({}), /needs a config object/);
+  const config = loadConfig({ env: {}, cwd: process.cwd() });
+  await assert.rejects(
+    () => startUiServer({ config, port: 70000, fetchImpl: makeModelFetch() }),
+    /Invalid UI port/,
+  );
+});
