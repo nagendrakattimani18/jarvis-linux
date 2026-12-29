@@ -59,7 +59,7 @@
   .navbtn.on {
     color: #e8fbff;
     background: linear-gradient(90deg, rgba(34,211,238,.18), rgba(34,211,238,.04));
-    box-shadow: inset 0 0 0 1px rgba(34,211,238,.35), 0 0 22px rgba(34,211,238,.12);
+    box-shadow: inset 0 0 0 1px rgba(34,211,238,.35), 0 0 22px rgba(34,211,238,.35);
     cursor: default;
   }
   .navbtn svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 18px; }
@@ -204,6 +204,34 @@
   .stat b { display: block; font-size: 16px; color: #a5f3fc; font-weight: 600; }
   .stat span { font-size: 10.5px; color: #6b829c; letter-spacing: .4px; }
 
+  .agent-form { display: flex; flex-direction: column; gap: 7px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed rgba(56,189,248,.10); }
+  .agent-form input[type="text"], .agent-form textarea {
+    width: 100%; background: rgba(5,9,17,.8); border: 1px solid rgba(56,189,248,.2); border-radius: 8px;
+    padding: 7px 9px; color: #dbe9f8; font: inherit; font-size: 12px; line-height: 1.4;
+    outline: none; height: auto; max-height: none; resize: vertical;
+  }
+  .agent-form input[type="text"]:focus, .agent-form textarea:focus { border-color: rgba(56,189,248,.55); }
+  .agent-form input::placeholder, .agent-form textarea::placeholder { color: #5b7391; }
+  .agent-tools { display: flex; flex-wrap: wrap; gap: 5px 9px; font-size: 11px; color: #8aa0ba; }
+  .agent-tools label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+  .agent-tools input { accent-color: #22d3ee; }
+  .agent-submit {
+    align-self: flex-start; font-size: 11.5px; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid rgba(56,189,248,.35); color: #a5f3fc; background: rgba(34,211,238,.08);
+  }
+  .agent-submit:hover { background: rgba(34,211,238,.16); }
+  .agent-submit:disabled { opacity: .5; cursor: default; }
+  .agent-msg { font-size: 11px; color: #fcd34d; line-height: 1.4; overflow-wrap: anywhere; }
+  .agent-msg:empty { display: none; }
+  .agent-item { padding: 8px 0; }
+  .agent-item + .agent-item { border-top: 1px dashed rgba(56,189,248,.10); }
+  .agent-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .agent-name { font-size: 12.5px; color: #a5f3fc; font-weight: 600; overflow-wrap: anywhere; }
+  .agent-del { color: #7d94ae; font-size: 15px; line-height: 1; padding: 0 4px; border-radius: 5px; }
+  .agent-del:hover { color: #fecdd3; background: rgba(251,113,133,.12); }
+  .agent-desc { font-size: 11.5px; color: #9fb6cf; line-height: 1.4; margin-top: 2px; overflow-wrap: anywhere; }
+  .agent-meta { font-size: 10.5px; color: #6b829c; margin-top: 3px; overflow-wrap: anywhere; }
+
   @media (max-width: 1100px) {
     .panel { display: none; }
   }
@@ -289,6 +317,25 @@
     </div>
 
     <div class="card">
+      <div class="card-head"><h3>SUB-AGENTS</h3></div>
+      <div id="agentsList"><p class="muted">Loading…</p></div>
+      <form id="agentForm" class="agent-form">
+        <input id="agentName" type="text" maxlength="40" placeholder="Name (e.g. researcher)" required autocomplete="off">
+        <input id="agentDesc" type="text" maxlength="400" placeholder="What it does" required autocomplete="off">
+        <textarea id="agentInstructions" rows="3" maxlength="8000" placeholder="Instructions for this sub-agent" required></textarea>
+        <input id="agentModel" type="text" maxlength="200" placeholder="Model (optional, default: main model)" autocomplete="off">
+        <div class="agent-tools" id="agentTools">
+          <label><input type="checkbox" value="shell" checked> shell</label>
+          <label><input type="checkbox" value="read_file" checked> read_file</label>
+          <label><input type="checkbox" value="write_file" checked> write_file</label>
+          <label><input type="checkbox" value="list_dir" checked> list_dir</label>
+        </div>
+        <button class="agent-submit" id="agentCreate" type="submit">Create sub-agent</button>
+        <p class="agent-msg" id="agentMsg"></p>
+      </form>
+    </div>
+
+    <div class="card">
       <div class="card-head">
         <h3>SETUP CHECK</h3>
         <button id="refreshDoctor" type="button">Refresh</button>
@@ -329,6 +376,10 @@
     read_file: 'Read files',
     write_file: 'Write files',
     list_dir: 'List folders',
+    create_subagent: 'Create sub-agents',
+    list_subagents: 'List sub-agents',
+    delete_subagent: 'Delete sub-agents',
+    run_subagent: 'Run sub-agents',
   };
 
   const INTRO_HTML = 'Ask JARVIS to do real work on this PC. It can run shell commands and read, write, and list files with your user permissions. <b>Every tool call shows the arguments and the result below.</b>';
@@ -372,6 +423,13 @@
   function formatArgs(tool) {
     const args = tool.arguments || {};
     if (tool.name === 'shell') return String(args.command || '');
+    if (tool.name === 'create_subagent' || tool.name === 'delete_subagent') return String(args.name || '');
+    if (tool.name === 'list_subagents') return '';
+    if (tool.name === 'run_subagent') {
+      const task = String(args.task || '').replace(/\s+/g, ' ');
+      const short = task.length > 60 ? task.slice(0, 57) + '...' : task;
+      return String(args.name || '') + ' · ' + short;
+    }
     return JSON.stringify(args);
   }
 
@@ -406,6 +464,25 @@
         return kind + '  ' + entry.name;
       });
       return lines.join('\n') + '\n\n[' + r.total + ' entries in ' + r.path + (r.truncated ? ', truncated' : '') + ']';
+    }
+
+    if (tool.name === 'create_subagent') {
+      const agent = r.agent || {};
+      return 'Created sub-agent "' + agent.name + '" · tools: ' + (agent.tools || []).join(', ') + (agent.model ? ' · model: ' + agent.model : '');
+    }
+
+    if (tool.name === 'list_subagents') {
+      if (!r.subagents || r.subagents.length === 0) return 'No saved sub-agents.';
+      return r.subagents.map((agent) => agent.name + ' - ' + agent.description + ' [' + agent.tools.join(', ') + ']').join('\n');
+    }
+
+    if (tool.name === 'delete_subagent') {
+      return 'Deleted sub-agent "' + r.deleted + '".';
+    }
+
+    if (tool.name === 'run_subagent') {
+      const used = r.tools_used && r.tools_used.length ? ' · tools: ' + r.tools_used.join(', ') : '';
+      return String(r.reply || '(empty reply)') + '\n\n[agent: ' + r.agent + ' · ' + r.steps + ' steps' + (r.model ? ' · ' + r.model : '') + used + ']';
     }
 
     return JSON.stringify(r, null, 2);
@@ -513,6 +590,92 @@
     }
   }
 
+  function renderAgents(subagents) {
+    const box = $('agentsList');
+    box.textContent = '';
+    if (!Array.isArray(subagents) || subagents.length === 0) {
+      box.appendChild(el('p', 'muted', 'No sub-agents yet. Ask JARVIS to create one, or use the form below.'));
+      return;
+    }
+    for (const agent of subagents) {
+      const item = el('div', 'agent-item');
+      const top = el('div', 'agent-top');
+      top.appendChild(el('span', 'agent-name mono', agent.name));
+      const del = el('button', 'agent-del', '×');
+      del.type = 'button';
+      del.dataset.name = agent.name;
+      del.title = 'Delete ' + agent.name;
+      del.setAttribute('aria-label', 'Delete ' + agent.name);
+      top.appendChild(del);
+      item.appendChild(top);
+      item.appendChild(el('div', 'agent-desc', agent.description));
+      const meta = (agent.tools || []).join(', ') + (agent.model ? ' · ' + agent.model : '');
+      item.appendChild(el('div', 'agent-meta mono', meta));
+      box.appendChild(item);
+    }
+  }
+
+  async function loadAgents() {
+    try {
+      const res = await fetch('/api/agents');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      renderAgents(data.subagents);
+    } catch (error) {
+      $('agentsList').textContent = 'Cannot load sub-agents: ' + error.message;
+    }
+  }
+
+  async function createAgent(event) {
+    event.preventDefault();
+    const button = $('agentCreate');
+    const msg = $('agentMsg');
+    const name = $('agentName').value.trim();
+    const description = $('agentDesc').value.trim();
+    const instructions = $('agentInstructions').value.trim();
+    const model = $('agentModel').value.trim();
+    const tools = Array.from(document.querySelectorAll('#agentTools input:checked')).map((box) => box.value);
+    if (!name || !description || !instructions) {
+      msg.textContent = 'Name, description, and instructions are required.';
+      return;
+    }
+    if (tools.length === 0) {
+      msg.textContent = 'Select at least one tool.';
+      return;
+    }
+    button.disabled = true;
+    msg.textContent = 'Saving…';
+    try {
+      const res = await fetch('/api/agents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, description, instructions, model, tools }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      $('agentForm').reset();
+      msg.textContent = 'Created sub-agent "' + data.agent.name + '".';
+      await loadAgents();
+    } catch (error) {
+      msg.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function deleteAgent(name) {
+    if (!window.confirm('Delete sub-agent "' + name + '"?')) return;
+    try {
+      const res = await fetch('/api/agents/' + encodeURIComponent(name), { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      $('agentMsg').textContent = 'Deleted sub-agent "' + data.deleted + '".';
+      await loadAgents();
+    } catch (error) {
+      $('agentMsg').textContent = error.message;
+    }
+  }
+
   async function loadStatus() {
     try {
       const res = await fetch('/api/status');
@@ -584,6 +747,7 @@
         addMessage('ai', '(The model returned an empty reply.)');
       }
       if (data.stats) renderStats(data.stats);
+      await loadAgents();
     } catch (error) {
       addError('Cannot reach the JARVIS server. Is the terminal still open? (' + error.message + ')');
     } finally {
@@ -621,6 +785,11 @@
   input.addEventListener('input', autoGrow);
   $('newChat').addEventListener('click', newChat);
   $('refreshDoctor').addEventListener('click', refreshDoctor);
+  $('agentForm').addEventListener('submit', createAgent);
+  $('agentsList').addEventListener('click', (event) => {
+    const button = event.target.closest('.agent-del');
+    if (button) deleteAgent(button.dataset.name);
+  });
   $('examples').addEventListener('click', (event) => {
     const button = event.target.closest('.example');
     if (!button || state.busy) return;
@@ -631,6 +800,7 @@
 
   addIntro();
   loadStatus();
+  loadAgents();
 })();
 </script>
 </body>
