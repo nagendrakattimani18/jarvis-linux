@@ -35,9 +35,10 @@ function makeModelFetch({ models = ['qwen2.5-coder:7b'], replies = [] } = {}) {
 
 async function withUi(fn, { env = {}, setup } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-ui-test-'));
-  const config = loadConfig({ env, cwd: dir });
+  const testEnv = { JARVIS_SUBAGENTS_FILE: path.join(dir, 'subagents.json'), ...env };
+  const config = loadConfig({ env: testEnv, cwd: dir });
   const fake = setup ? setup(config, dir) : makeModelFetch();
-  const ui = await startUiServer({ config, env, fetchImpl: fake, port: 0 });
+  const ui = await startUiServer({ config, env: testEnv, fetchImpl: fake, port: 0 });
   try {
     return await fn({ ui, fake, dir, config });
   } finally {
@@ -80,6 +81,9 @@ test('web UI serves the page on localhost with the chat, composer, and status pa
     assert.match(html, /id="stream"/);
     assert.match(html, /id="input"/);
     assert.match(html, /id="doctor"/);
+    assert.match(html, /id="agentsList"/);
+    assert.match(html, /id="agentForm"/);
+    assert.match(html, /\/api\/agents/);
     assert.match(html, /\/api\/chat/);
     assert.match(html, /\/api\/status/);
     assert.doesNotMatch(html, /<\/script>\s*<\/script>/);
@@ -90,11 +94,20 @@ test('GET /api/status returns config, tools, doctor checks, and zero session sta
   await withUi(async ({ ui, fake }) => {
     const { res, data } = await getJson(new URL('/api/status', ui.url));
     assert.equal(res.status, 200);
-    assert.equal(data.version, '0.2.0');
+    assert.equal(data.version, '0.3.0');
     assert.equal(data.config.provider, 'local');
     assert.equal(data.config.model, 'qwen2.5-coder:7b');
     assert.equal(data.config.baseUrl, 'http://127.0.0.1:11434/v1');
-    assert.deepEqual(data.tools, ['shell', 'read_file', 'write_file', 'list_dir']);
+    assert.deepEqual(data.tools, [
+      'shell',
+      'read_file',
+      'write_file',
+      'list_dir',
+      'create_subagent',
+      'list_subagents',
+      'delete_subagent',
+      'run_subagent',
+    ]);
     assert.equal(data.doctor.ok, true);
     assert.deepEqual(
       data.doctor.checks.map((check) => check.status),
@@ -246,6 +259,110 @@ test('GET /api/doctor reports a failed setup check in the web UI', async () => {
       assert.equal(status.data.doctor.ok, false);
     },
     { setup: () => makeModelFetch({ models: ['llama3.2:latest'] }) },
+  );
+});
+
+test('web UI agent API creates, lists, and deletes saved sub-agents', async () => {
+  await withUi(async ({ ui, dir }) => {
+    const list = await getJson(new URL('/api/agents', ui.url));
+    assert.equal(list.res.status, 200);
+    assert.deepEqual(list.data.subagents, []);
+
+    const post = (body) =>
+      getJson(new URL('/api/agents', ui.url), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+    const invalid = await post({ name: 'Empty' });
+    assert.equal(invalid.res.status, 400);
+    assert.match(invalid.data.error, /description is required/);
+
+    const created = await post({
+      name: 'Code Reviewer',
+      description: 'Reviews code for bugs',
+      instructions: 'Read the files and report bugs with line numbers.',
+      tools: ['read_file', 'list_dir'],
+    });
+    assert.equal(created.res.status, 201);
+    assert.equal(created.data.agent.name, 'code-reviewer');
+    assert.deepEqual(created.data.agent.tools, ['read_file', 'list_dir']);
+    assert.equal(created.data.agent.model, null);
+
+    const saved = JSON.parse(await fs.readFile(path.join(dir, 'subagents.json'), 'utf8'));
+    assert.equal(saved.subagents.length, 1);
+    assert.equal(saved.subagents[0].name, 'code-reviewer');
+
+    const duplicate = await post({ name: 'code-reviewer', description: 'Again', instructions: 'Again.' });
+    assert.equal(duplicate.res.status, 400);
+    assert.match(duplicate.data.error, /already exists/);
+
+    const after = await getJson(new URL('/api/agents', ui.url));
+    assert.equal(after.data.subagents.length, 1);
+    assert.equal(after.data.subagents[0].description, 'Reviews code for bugs');
+
+    const removed = await getJson(new URL('/api/agents/code-reviewer', ui.url), { method: 'DELETE' });
+    assert.equal(removed.res.status, 200);
+    assert.equal(removed.data.deleted, 'code-reviewer');
+    assert.deepEqual((await getJson(new URL('/api/agents', ui.url))).data.subagents, []);
+
+    const missing = await getJson(new URL('/api/agents/code-reviewer', ui.url), { method: 'DELETE' });
+    assert.equal(missing.res.status, 404);
+    assert.match(missing.data.error, /not found/);
+  });
+});
+
+test('POST /api/chat can create a sub-agent that the web UI lists', async () => {
+  const replies = [
+    {
+      choices: [
+        {
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              {
+                id: 'call_agent_1',
+                type: 'function',
+                function: {
+                  name: 'create_subagent',
+                  arguments: JSON.stringify({
+                    name: 'Researcher',
+                    description: 'Finds facts in files',
+                    instructions: 'Search files and report facts with sources.',
+                    tools: ['read_file', 'list_dir'],
+                  }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+    },
+    { choices: [{ message: { role: 'assistant', content: 'I created the researcher sub-agent.' } }] },
+  ];
+
+  await withUi(
+    async ({ ui }) => {
+      const chat = await getJson(new URL('/api/chat', ui.url), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Create a researcher sub-agent.' }),
+      });
+      assert.equal(chat.res.status, 200);
+      assert.equal(chat.data.reply, 'I created the researcher sub-agent.');
+      assert.equal(chat.data.tools.length, 1);
+      assert.equal(chat.data.tools[0].name, 'create_subagent');
+      assert.equal(chat.data.tools[0].result.ok, true);
+      assert.equal(chat.data.tools[0].result.agent.name, 'researcher');
+
+      const list = await getJson(new URL('/api/agents', ui.url));
+      assert.equal(list.data.subagents.length, 1);
+      assert.equal(list.data.subagents[0].name, 'researcher');
+      assert.deepEqual(list.data.subagents[0].tools, ['read_file', 'list_dir']);
+    },
+    { setup: () => makeModelFetch({ replies }) },
   );
 });
 
