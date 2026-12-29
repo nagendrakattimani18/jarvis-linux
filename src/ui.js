@@ -1,0 +1,266 @@
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import { VERSION } from './config.js';
+import { createHistory, runAgentTurn } from './agent.js';
+import { runDoctor } from './doctor.js';
+import { toolDefinitions } from './tools.js';
+
+export const DEFAULT_UI_PORT = 4317;
+const HOST = '127.0.0.1';
+const MAX_BODY_BYTES = 1_000_000;
+const DOCTOR_TIMEOUT_MS = 5000;
+const HTML_URL = new URL('./ui.html', import.meta.url);
+
+function httpError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(httpError(413, 'Request body is too large.'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+async function readJson(req) {
+  const raw = await readBody(req);
+  if (!raw.trim()) throw httpError(400, 'Request body is empty.');
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw httpError(400, 'Request body is not valid JSON.');
+  }
+}
+
+function summarizeDoctor(report) {
+  return {
+    ok: report.ok,
+    failed: report.failed,
+    checks: report.checks.map((check) => ({
+      name: check.name,
+      status: check.status,
+      detail: check.detail,
+      fix: check.fix || [],
+    })),
+  };
+}
+
+export async function startUiServer({
+  config,
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+  port = DEFAULT_UI_PORT,
+} = {}) {
+  if (!config) throw new Error('startUiServer needs a config object.');
+  const listenPort = port === null || port === undefined || port === '' ? DEFAULT_UI_PORT : Number(port);
+  if (!Number.isInteger(listenPort) || listenPort < 0 || listenPort > 65535) {
+    throw new Error(`Invalid UI port: ${port}. Use a whole number from 0 to 65535.`);
+  }
+
+  const state = {
+    history: createHistory(config),
+    busy: false,
+    stats: { messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 },
+  };
+
+  const runStatus = async () => {
+    const report = await runDoctor({
+      env,
+      cwd: config.cwd,
+      provider: config.provider,
+      model: config.model,
+      fetchImpl,
+      timeoutMs: DOCTOR_TIMEOUT_MS,
+    });
+    return {
+      version: VERSION,
+      config: {
+        provider: config.provider,
+        model: config.model,
+        baseUrl: config.baseUrl,
+        cwd: config.cwd,
+        maxSteps: config.maxSteps,
+      },
+      tools: toolDefinitions.map((tool) => tool.function.name),
+      doctor: summarizeDoctor(report),
+      stats: { ...state.stats },
+    };
+  };
+
+  const handleChat = async (req, res) => {
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (error) {
+      sendJson(res, error.status || 400, { error: error.message });
+      return;
+    }
+
+    const message = typeof body?.message === 'string' ? body.message.trim() : '';
+    if (!message) {
+      sendJson(res, 400, { error: 'Message is empty.' });
+      return;
+    }
+    if (state.busy) {
+      sendJson(res, 409, { error: 'JARVIS is still working on the last message. Wait for it to finish.' });
+      return;
+    }
+
+    state.busy = true;
+    const tools = [];
+    const pending = new Map();
+    try {
+      const result = await runAgentTurn(state.history, message, {
+        config,
+        fetchImpl,
+        onToolCall(call) {
+          const entry = {
+            id: call.id,
+            name: call.name,
+            arguments: call.arguments,
+            duration_ms: null,
+            result: null,
+          };
+          pending.set(call.id, { entry, startedAt: Date.now() });
+          tools.push(entry);
+        },
+        onToolResult(call, toolResult) {
+          const item = pending.get(call.id);
+          if (!item) return;
+          item.entry.duration_ms = Date.now() - item.startedAt;
+          item.entry.result = toolResult;
+          pending.delete(call.id);
+          state.stats.toolCalls += 1;
+          state.stats.toolMs += item.entry.duration_ms;
+        },
+      });
+
+      state.stats.messages += 1;
+      const tokens = Number(result.usage?.total_tokens);
+      if (Number.isFinite(tokens)) state.stats.tokens += tokens;
+
+      sendJson(res, 200, {
+        reply: result.content,
+        tools,
+        steps: result.steps,
+        usage: result.usage || null,
+        stats: { ...state.stats },
+      });
+    } catch (error) {
+      sendJson(res, 502, {
+        error: error?.message || String(error),
+        tools,
+        stats: { ...state.stats },
+      });
+    } finally {
+      state.busy = false;
+    }
+  };
+
+  const handle = async (req, res) => {
+    const url = new URL(req.url || '/', `http://${HOST}`);
+    const pathname = url.pathname;
+
+    if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
+      const html = await fs.readFile(HTML_URL, 'utf8');
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(html);
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/status') {
+      sendJson(res, 200, await runStatus());
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/doctor') {
+      const report = await runDoctor({
+        env,
+        cwd: config.cwd,
+        provider: config.provider,
+        model: config.model,
+        fetchImpl,
+        timeoutMs: DOCTOR_TIMEOUT_MS,
+      });
+      sendJson(res, 200, summarizeDoctor(report));
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/chat') {
+      await handleChat(req, res);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/clear') {
+      state.history = createHistory(config);
+      state.stats = { messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 };
+      sendJson(res, 200, { ok: true, stats: { ...state.stats } });
+      return;
+    }
+
+    sendJson(res, 404, { error: `Not found: ${req.method} ${pathname}` });
+  };
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((error) => {
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: error?.message || String(error) });
+      } else {
+        res.end();
+      }
+    });
+  });
+
+  await new Promise((resolve, reject) => {
+    const onError = (error) => {
+      server.removeListener('listening', onListening);
+      reject(error);
+    };
+    const onListening = () => {
+      server.removeListener('error', onError);
+      resolve();
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(listenPort, HOST);
+  });
+
+  const address = server.address();
+  const actualPort = typeof address === 'object' && address ? address.port : listenPort;
+
+  return {
+    server,
+    port: actualPort,
+    url: `http://${HOST}:${actualPort}/`,
+    state,
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+      }),
+  };
+}
