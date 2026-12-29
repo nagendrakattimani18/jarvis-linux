@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 const PROVIDERS = new Set(['local', 'api']);
 
@@ -67,13 +67,19 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), provider, m
     }
   }
 
+  const home = os.homedir();
+  const subagentsEnv = env.JARVIS_SUBAGENTS_FILE ? String(env.JARVIS_SUBAGENTS_FILE).trim() : '';
+
   return {
     provider: selected,
     baseUrl,
     model: modelName,
     apiKey,
     cwd: workingDir,
-    homeDir: os.homedir(),
+    homeDir: home,
+    subagentsFile: subagentsEnv
+      ? path.resolve(workingDir, subagentsEnv)
+      : path.join(home, '.jarvis', 'subagents.json'),
     maxSteps: readLimit(maxSteps ?? env.JARVIS_MAX_STEPS, 20, { min: 1, max: 50 }),
     requestTimeoutMs: readLimit(env.JARVIS_REQUEST_TIMEOUT_MS, 300000, { min: 1000, max: 3600000 }),
     commandTimeoutSeconds: readLimit(env.JARVIS_COMMAND_TIMEOUT_SECONDS, 120, { min: 1, max: 600 }),

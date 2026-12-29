@@ -1,5 +1,6 @@
 import { chatCompletion } from './providers.js';
 import { executeTool, toolDefinitions } from './tools.js';
+import { executeSubagentTool, isSubagentTool, subagentToolDefinitions } from './subagents.js';
 
 export function buildSystemPrompt(config) {
   return [
@@ -8,12 +9,20 @@ export function buildSystemPrompt(config) {
     `Platform: ${process.platform} (${process.arch})`,
     `Working directory: ${config.cwd}`,
     'Use the provided tools to inspect and change the computer. Do real work, do not just give instructions.',
+    'You can create, list, delete, and run sub-agents with the sub-agent tools. A sub-agent is a saved helper with its own instructions and tool list. Use run_subagent for a focused task when the user asks for a sub-agent, or when it helps to split the work.',
     'Use shell for system tasks, package installs, git, services, and anything not covered by the file tools.',
     'Shell commands cannot read interactive input. Use non-interactive flags such as -y or --yes.',
     'Read files before you change them. After changes, run a command to verify the result.',
     'Be concise. Report what you did and what the command output showed. Do not claim success without evidence.',
     'If a command fails, read the error and try a safe fix. Ask the user only when you need a secret, a choice, or a truly destructive action.',
   ].join('\n');
+}
+
+export function toolDefinitionsFor({ allowSubagents = true, allowedTools = null } = {}) {
+  const base = Array.isArray(allowedTools)
+    ? toolDefinitions.filter((tool) => allowedTools.includes(tool.function.name))
+    : toolDefinitions;
+  return allowSubagents ? [...base, ...subagentToolDefinitions] : [...base];
 }
 
 export function createHistory(config) {
@@ -85,7 +94,15 @@ function toAssistantMessage(content, calls) {
 export async function runAgentTurn(
   history,
   userText,
-  { config, fetchImpl, execute = executeTool, onToolCall, onToolResult } = {},
+  {
+    config,
+    fetchImpl,
+    execute = executeTool,
+    onToolCall,
+    onToolResult,
+    allowSubagents = true,
+    allowedTools = null,
+  } = {},
 ) {
   if (!config) throw new Error('runAgentTurn needs a config object.');
   if (!Array.isArray(history)) throw new Error('history must be an array.');
@@ -94,12 +111,13 @@ export async function runAgentTurn(
   }
 
   history.push({ role: 'user', content: userText });
+  const tools = toolDefinitionsFor({ allowSubagents, allowedTools });
 
   for (let step = 1; step <= config.maxSteps; step++) {
     const { message, usage } = await chatCompletion({
       config,
       messages: history,
-      tools: toolDefinitions,
+      tools,
       fetchImpl,
     });
 
@@ -121,7 +139,15 @@ export async function runAgentTurn(
         result = { error: call.argumentError };
       } else {
         try {
-          result = await execute(call.name, call.arguments, config);
+          if (allowSubagents && isSubagentTool(call.name)) {
+            result = await executeSubagentTool(call.name, call.arguments, {
+              config,
+              fetchImpl,
+              runAgentTurn,
+            });
+          } else {
+            result = await execute(call.name, call.arguments, config);
+          }
         } catch (error) {
           result = { error: error?.message || String(error) };
         }
