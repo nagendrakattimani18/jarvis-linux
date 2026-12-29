@@ -4,6 +4,7 @@ import readline from 'node:readline/promises';
 import { VERSION, loadConfig, loadDotEnv } from './config.js';
 import { createHistory, runAgentTurn } from './agent.js';
 import { formatDoctorReport, runDoctor } from './doctor.js';
+import { loadSubagents } from './subagents.js';
 import { startUiServer } from './ui.js';
 
 export const HELP_TEXT = `JARVIS Linux agent - full-access AI agent for your PC
@@ -30,6 +31,7 @@ See README.md and .env.example for all settings and examples.
 const REPL_HELP = `Commands:
   /help      Show this help
   /status    Show provider, model, endpoint, and working directory
+  /agents    List saved sub-agents
   /clear     Clear conversation history
   /exit      Quit
 
@@ -276,6 +278,22 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       }
       if (text === '/status') {
         log(describeConfig(config));
+        continue;
+      }
+      if (text === '/agents') {
+        try {
+          const agents = await loadSubagents(config);
+          if (agents.length === 0) {
+            log('No sub-agents yet. Ask JARVIS to create one, for example: "Create a sub-agent named researcher that finds facts in files and reports sources."');
+          } else {
+            for (const agent of agents) {
+              const model = agent.model ? `, model ${agent.model}` : '';
+              log(`${agent.name} (${agent.tools.join(', ')}${model}) - ${agent.description}`);
+            }
+          }
+        } catch (error) {
+          warn(`Error: ${error.message}`);
+        }
         continue;
       }
       if (text === '/clear') {

@@ -1,9 +1,14 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import { VERSION } from './config.js';
-import { createHistory, runAgentTurn } from './agent.js';
+import { createHistory, runAgentTurn, toolDefinitionsFor } from './agent.js';
 import { runDoctor } from './doctor.js';
-import { toolDefinitions } from './tools.js';
+import {
+  createSubagent,
+  deleteSubagent,
+  loadSubagents,
+  toPublicAgent,
+} from './subagents.js';
 
 export const DEFAULT_UI_PORT = 4317;
 const HOST = '127.0.0.1';
@@ -103,7 +108,7 @@ export async function startUiServer({
         cwd: config.cwd,
         maxSteps: config.maxSteps,
       },
-      tools: toolDefinitions.map((tool) => tool.function.name),
+      tools: toolDefinitionsFor().map((tool) => tool.function.name),
       doctor: summarizeDoctor(report),
       stats: { ...state.stats },
     };
@@ -213,6 +218,35 @@ export async function startUiServer({
 
     if (req.method === 'POST' && pathname === '/api/chat') {
       await handleChat(req, res);
+      return;
+    }
+
+    if (pathname === '/api/agents' && (req.method === 'GET' || req.method === 'POST')) {
+      try {
+        if (req.method === 'GET') {
+          const agents = await loadSubagents(config);
+          sendJson(res, 200, { subagents: agents.map(toPublicAgent) });
+        } else {
+          const body = await readJson(req);
+          const agent = await createSubagent(config, body);
+          sendJson(res, 201, { ok: true, agent: toPublicAgent(agent) });
+        }
+      } catch (error) {
+        sendJson(res, error.status || 400, { error: error?.message || String(error) });
+      }
+      return;
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/agents/')) {
+      let name;
+      try {
+        name = decodeURIComponent(pathname.slice('/api/agents/'.length));
+        const removed = await deleteSubagent(config, name);
+        sendJson(res, 200, { ok: true, deleted: removed.name });
+      } catch (error) {
+        const status = error instanceof URIError ? 400 : /not found/i.test(error?.message || '') ? 404 : error?.status || 400;
+        sendJson(res, status, { error: error?.message || String(error) });
+      }
       return;
     }
 
