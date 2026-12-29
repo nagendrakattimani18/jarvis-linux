@@ -1,0 +1,637 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS Linux</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: #d7e4f5;
+    background:
+      radial-gradient(900px 600px at 78% 8%, rgba(34,211,238,.10), transparent 60%),
+      radial-gradient(700px 500px at 10% 100%, rgba(59,130,246,.09), transparent 60%),
+      #05080f;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .mono { font-family: "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; }
+  button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+
+  .titlebar {
+    min-height: 46px; flex: 0 0 auto;
+    display: flex; align-items: center; gap: 14px;
+    padding: 8px 18px;
+    background: rgba(8,14,26,.9);
+    border-bottom: 1px solid rgba(56,189,248,.14);
+    flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 3px; font-size: 14px; color: #e6f6ff; }
+  .orb-sm {
+    width: 22px; height: 22px; border-radius: 50%;
+    background: radial-gradient(circle at 50% 50%, #eafcff 0%, #67e8f9 28%, #0891b2 55%, #0b2340 78%);
+    box-shadow: 0 0 14px rgba(34,211,238,.85), 0 0 30px rgba(34,211,238,.35);
+  }
+  .tag { font-size: 11px; color: #7dd3fc; border: 1px solid rgba(56,189,248,.35); border-radius: 999px; padding: 3px 10px; letter-spacing: 1px; }
+  .spacer { flex: 1; }
+  .pill { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #9fb6cf; }
+  .green-dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; box-shadow: 0 0 8px #34d399; flex: 0 0 8px; }
+  .amber-dot { width: 8px; height: 8px; border-radius: 50%; background: #fbbf24; box-shadow: 0 0 8px #fbbf24; flex: 0 0 8px; }
+
+  .main { flex: 1; display: flex; min-height: 0; }
+
+  .side {
+    width: 228px; flex: 0 0 228px;
+    padding: 22px 14px 16px;
+    border-right: 1px solid rgba(56,189,248,.12);
+    display: flex; flex-direction: column; gap: 24px;
+    background: rgba(7,12,22,.65);
+    overflow-y: auto;
+  }
+  .nav { display: flex; flex-direction: column; gap: 6px; }
+  .navbtn {
+    display: flex; align-items: center; gap: 12px; text-align: left;
+    padding: 11px 14px; border-radius: 10px;
+    color: #93a8c2; font-size: 14px; width: 100%;
+  }
+  .navbtn:hover { color: #d9f4ff; background: rgba(148,163,184,.08); }
+  .navbtn.on {
+    color: #e8fbff;
+    background: linear-gradient(90deg, rgba(34,211,238,.18), rgba(34,211,238,.04));
+    box-shadow: inset 0 0 0 1px rgba(34,211,238,.35), 0 0 22px rgba(34,211,238,.12);
+    cursor: default;
+  }
+  .navbtn svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 18px; }
+  .side h4 { font-size: 10px; letter-spacing: 2px; color: #5b7391; padding: 0 8px 8px; font-weight: 600; }
+  .examples { display: flex; flex-direction: column; gap: 2px; }
+  .example {
+    font-size: 12.5px; color: #8aa0ba; text-align: left;
+    padding: 8px 10px; border-radius: 8px; line-height: 1.35;
+  }
+  .example:hover { color: #d9f4ff; background: rgba(148,163,184,.10); }
+  .side .foot { margin-top: auto; display: flex; align-items: center; gap: 9px; font-size: 12px; color: #7d94ae; padding: 10px 10px 0; border-top: 1px solid rgba(56,189,248,.10); }
+
+  .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; background: rgba(5,9,17,.35); }
+  .chat-head {
+    padding: 16px 26px; display: flex; align-items: center; gap: 14px;
+    border-bottom: 1px solid rgba(56,189,248,.10);
+    flex-wrap: wrap;
+  }
+  .orb {
+    width: 42px; height: 42px; border-radius: 50%; position: relative; flex: 0 0 42px;
+    background: radial-gradient(circle at 50% 45%, #ffffff 0%, #a5f3fc 18%, #22d3ee 42%, #0e7490 62%, #082f49 82%);
+    box-shadow: 0 0 22px rgba(34,211,238,.9), 0 0 60px rgba(34,211,238,.35), inset 0 0 14px rgba(255,255,255,.55);
+  }
+  .orb::after { content: ""; position: absolute; inset: -7px; border-radius: 50%; border: 1px solid rgba(103,232,249,.45); }
+  .chat-head h1 { font-size: 16px; letter-spacing: 2.5px; color: #ecfaff; font-weight: 700; }
+  .chat-head p { font-size: 12px; color: #7d94ae; margin-top: 3px; }
+  .chat-head .right { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { font-size: 11px; padding: 5px 11px; border-radius: 999px; border: 1px solid rgba(56,189,248,.28); color: #8fdcf5; background: rgba(34,211,238,.06); white-space: nowrap; }
+  .chip.warn { border-color: rgba(251,191,36,.4); color: #fcd34d; background: rgba(251,191,36,.06); }
+
+  .stream { flex: 1; padding: 22px 26px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
+  .msg { display: flex; gap: 12px; max-width: 92%; }
+  .msg .av { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; }
+  .msg.user { align-self: flex-end; flex-direction: row-reverse; }
+  .msg.user .av { background: linear-gradient(135deg,#1d4ed8,#3b82f6); color: #fff; }
+  .msg.user .bubble {
+    background: linear-gradient(135deg, rgba(37,99,235,.35), rgba(34,211,238,.14));
+    border: 1px solid rgba(96,165,250,.35);
+    border-radius: 14px 4px 14px 14px;
+    padding: 11px 15px; font-size: 14px; line-height: 1.5; color: #eaf4ff;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .msg.ai .av { background: radial-gradient(circle at 50% 45%, #cffafe, #22d3ee 55%, #0e7490); color: #04212e; box-shadow: 0 0 12px rgba(34,211,238,.6); }
+  .msg.ai .bubble {
+    background: rgba(11,19,34,.85);
+    border: 1px solid rgba(56,189,248,.16);
+    border-radius: 4px 14px 14px 14px;
+    padding: 12px 16px; font-size: 14px; line-height: 1.55; color: #dbe9f8;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .msg.ai .bubble.error { border-color: rgba(251,113,133,.45); color: #fecdd3; background: rgba(63,18,29,.6); }
+  .msg.intro .bubble { color: #9fb6cf; }
+  .msg.intro .bubble b { color: #a5f3fc; font-weight: 600; }
+
+  .tool {
+    margin-left: 40px; width: calc(100% - 40px); max-width: 860px;
+    border: 1px solid rgba(56,189,248,.18);
+    border-radius: 12px; background: #060b15; overflow: hidden;
+    box-shadow: 0 8px 30px rgba(0,0,0,.35);
+  }
+  .tool-head {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 14px; font-size: 12px; color: #8fc7e0;
+    background: rgba(34,211,238,.06); border-bottom: 1px solid rgba(56,189,248,.12);
+  }
+  .tool-head .name { font-weight: 600; color: #a5f3fc; flex: 0 0 auto; }
+  .tool-head .arg { color: #c8d9ec; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .tool-head .ok { margin-left: auto; color: #34d399; font-size: 11px; flex: 0 0 auto; }
+  .tool-head .ok.bad { color: #fbbf24; }
+  .tool-body { padding: 11px 14px; font-size: 12.5px; line-height: 1.6; color: #b9cde2; white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow-y: auto; }
+
+  .composer {
+    padding: 14px 26px 18px; border-top: 1px solid rgba(56,189,248,.10);
+    display: flex; align-items: flex-end; gap: 12px;
+    background: rgba(6,11,20,.7);
+  }
+  .input {
+    flex: 1; display: flex;
+    background: rgba(10,18,32,.95);
+    border: 1px solid rgba(56,189,248,.30);
+    border-radius: 12px; padding: 12px 16px;
+    box-shadow: 0 0 24px rgba(34,211,238,.08), inset 0 0 0 1px rgba(34,211,238,.05);
+  }
+  textarea {
+    flex: 1; resize: none; border: none; outline: none; background: transparent;
+    font: inherit; font-size: 14px; line-height: 1.5; color: #e4f1ff;
+    height: 22px; max-height: 160px;
+  }
+  textarea::placeholder { color: #6f87a3; }
+  .hint { font-size: 11px; color: #4f6784; align-self: center; white-space: nowrap; }
+  .send {
+    width: 46px; height: 46px; flex: 0 0 46px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(135deg, #0891b2, #2563eb);
+    box-shadow: 0 0 22px rgba(34,211,238,.45);
+  }
+  .send:disabled { opacity: .45; cursor: default; box-shadow: none; }
+  .send svg { width: 20px; height: 20px; stroke: #fff; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  .panel {
+    width: 300px; flex: 0 0 300px;
+    border-left: 1px solid rgba(56,189,248,.12);
+    background: rgba(7,12,22,.65);
+    padding: 20px 16px;
+    display: flex; flex-direction: column; gap: 14px;
+    overflow-y: auto;
+  }
+  .card {
+    background: rgba(11,19,34,.72);
+    border: 1px solid rgba(56,189,248,.14);
+    border-radius: 14px;
+    padding: 14px;
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 11px; }
+  .card h3 { font-size: 10px; letter-spacing: 2px; color: #5b7391; font-weight: 600; }
+  .card-head button { font-size: 11px; color: #7dd3fc; padding: 2px 6px; border-radius: 6px; }
+  .card-head button:hover { background: rgba(56,189,248,.12); }
+  .card-head button:disabled { opacity: .5; cursor: default; background: none; }
+  .core { display: flex; align-items: center; gap: 14px; }
+  .ring { width: 56px; height: 56px; position: relative; flex: 0 0 56px; }
+  .ring .inner {
+    position: absolute; inset: 8px; border-radius: 50%;
+    background: radial-gradient(circle at 50% 42%, #e0fbff, #38bdf8 45%, #0c4a6e 80%);
+    box-shadow: 0 0 18px rgba(56,189,248,.8);
+  }
+  .core .info { font-size: 12px; line-height: 1.5; color: #9fb6cf; min-width: 0; overflow-wrap: anywhere; }
+  .core .info strong { display: block; color: #e9faff; font-size: 13.5px; margin-bottom: 2px; }
+  .ready { color: #34d399; }
+  .notready { color: #fbbf24; }
+  .muted { font-size: 12px; color: #7d94ae; line-height: 1.5; }
+
+  .row { display: flex; align-items: center; gap: 9px; font-size: 12px; padding: 6px 0; color: #b7c9dd; }
+  .row + .row { border-top: 1px dashed rgba(56,189,248,.10); }
+  .row .ic { width: 16px; height: 16px; flex: 0 0 16px; display: flex; align-items: center; justify-content: center; font-size: 11px; border-radius: 50%; }
+  .row .ic.ok { background: rgba(52,211,153,.15); color: #34d399; }
+  .row .ic.warn { background: rgba(251,191,36,.15); color: #fbbf24; }
+  .row .ic.skip { background: rgba(148,163,184,.14); color: #94a3b8; }
+  .check-detail { font-size: 11px; color: #7389a3; line-height: 1.45; margin: -3px 0 6px 25px; overflow-wrap: anywhere; }
+  .check-fix { font-size: 11px; color: #fcd34d; line-height: 1.45; margin: 0 0 4px 25px; overflow-wrap: anywhere; }
+
+  .statgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat { background: rgba(5,9,17,.7); border: 1px solid rgba(56,189,248,.10); border-radius: 10px; padding: 9px 10px; }
+  .stat b { display: block; font-size: 16px; color: #a5f3fc; font-weight: 600; }
+  .stat span { font-size: 10.5px; color: #6b829c; letter-spacing: .4px; }
+
+  @media (max-width: 1100px) {
+    .panel { display: none; }
+  }
+  @media (max-width: 760px) {
+    .side { display: none; }
+    .chat-head, .stream, .composer { padding-left: 14px; padding-right: 14px; }
+    .tool { margin-left: 0; width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<div class="titlebar">
+  <div class="brand"><span class="orb-sm"></span> J.A.R.V.I.S.</div>
+  <span class="tag">LINUX AGENT</span>
+  <div class="spacer"></div>
+  <div class="pill"><span id="topDot" class="green-dot"></span> <span id="topProvider">Loading setup…</span></div>
+  <div class="pill">FULL ACCESS</div>
+</div>
+
+<div class="main">
+
+  <aside class="side">
+    <nav class="nav">
+      <span class="navbtn on">
+        <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        Chat
+      </span>
+      <button class="navbtn" id="newChat" type="button">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        New chat
+      </button>
+    </nav>
+
+    <div>
+      <h4>TRY THIS</h4>
+      <div class="examples" id="examples">
+        <button class="example" type="button">Show disk usage and the 10 largest files in my home folder</button>
+        <button class="example" type="button">Check why port 3000 is busy</button>
+        <button class="example" type="button">List the files in this project and summarize it</button>
+        <button class="example" type="button">Find files larger than 100 MB in ~/Downloads</button>
+      </div>
+    </div>
+
+    <div class="foot"><span id="footDot" class="green-dot"></span> <span id="footText">JARVIS Linux</span></div>
+  </aside>
+
+  <section class="chat">
+    <div class="chat-head">
+      <div class="orb"></div>
+      <div>
+        <h1>JARVIS</h1>
+        <p>Your PC agent · shell, files and folders, full access</p>
+      </div>
+      <div class="right">
+        <span class="chip" id="modelChip">model</span>
+        <span class="chip" id="toolsChip">tools</span>
+      </div>
+    </div>
+
+    <div class="stream" id="stream"></div>
+
+    <div class="composer">
+      <div class="input">
+        <textarea id="input" rows="1" placeholder="Ask JARVIS to do something on your PC…" autocomplete="off"></textarea>
+      </div>
+      <span class="hint">Enter to send<br>Shift+Enter: new line</span>
+      <button class="send" id="send" type="button" title="Send" aria-label="Send">
+        <svg viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/></svg>
+      </button>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <div class="card">
+      <div class="card-head"><h3>ENGINE</h3></div>
+      <div class="core">
+        <div class="ring"><div class="inner"></div></div>
+        <div class="info" id="engine">
+          <strong>Loading…</strong>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h3>SETUP CHECK</h3>
+        <button id="refreshDoctor" type="button">Refresh</button>
+      </div>
+      <div id="doctor"><p class="muted">Loading…</p></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>THIS SESSION</h3></div>
+      <div class="statgrid" id="stats">
+        <div class="stat"><b>0</b><span>TOOL CALLS</span></div>
+        <div class="stat"><b>0.0s</b><span>TOOL TIME</span></div>
+        <div class="stat"><b>0</b><span>TOKENS</span></div>
+        <div class="stat"><b>0</b><span>MESSAGES</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>TOOLS</h3></div>
+      <div id="toolsList"><p class="muted">Loading…</p></div>
+    </div>
+  </aside>
+
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const stream = $('stream');
+  const input = $('input');
+  const sendBtn = $('send');
+  const state = { busy: false };
+
+  const TOOL_LABELS = {
+    shell: 'Shell commands',
+    read_file: 'Read files',
+    write_file: 'Write files',
+    list_dir: 'List folders',
+  };
+
+  const INTRO_HTML = 'Ask JARVIS to do real work on this PC. It can run shell commands and read, write, and list files with your user permissions. <b>Every tool call shows the arguments and the result below.</b>';
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function scrollStream() {
+    stream.scrollTop = stream.scrollHeight;
+  }
+
+  function addIntro() {
+    const row = el('div', 'msg ai intro');
+    row.appendChild(el('div', 'av', 'J'));
+    const bubble = el('div', 'bubble');
+    bubble.innerHTML = INTRO_HTML;
+    row.appendChild(bubble);
+    stream.appendChild(row);
+  }
+
+  function addMessage(role, text) {
+    const row = el('div', 'msg ' + role);
+    row.appendChild(el('div', 'av', role === 'user' ? 'YOU' : 'J'));
+    row.appendChild(el('div', 'bubble', text));
+    stream.appendChild(row);
+    scrollStream();
+  }
+
+  function addError(text) {
+    const row = el('div', 'msg ai');
+    row.appendChild(el('div', 'av', 'J'));
+    row.appendChild(el('div', 'bubble error', text));
+    stream.appendChild(row);
+    scrollStream();
+  }
+
+  function formatArgs(tool) {
+    const args = tool.arguments || {};
+    if (tool.name === 'shell') return String(args.command || '');
+    return JSON.stringify(args);
+  }
+
+  function formatResult(tool) {
+    const r = tool.result;
+    if (!r) return 'No result.';
+    if (r.error) return 'Error: ' + r.error;
+
+    if (tool.name === 'shell') {
+      let out = '';
+      if (r.stdout) out += String(r.stdout).replace(/\s+$/, '');
+      if (r.stderr) out += (out ? '\n' : '') + '[stderr]\n' + String(r.stderr).replace(/\s+$/, '');
+      const status = r.timed_out ? 'timed out' : 'exit ' + r.exit_code;
+      if (!out.trim()) out = '(' + status + ')';
+      if (r.truncated) out += '\n[output truncated]';
+      return out;
+    }
+
+    if (tool.name === 'read_file') {
+      let out = String(r.content || '');
+      out += '\n\n[lines ' + r.start_line + '-' + r.end_line + ' of ' + r.total_lines + (r.truncated ? ', truncated' : '') + ']';
+      return out;
+    }
+
+    if (tool.name === 'write_file') {
+      return 'Wrote ' + r.bytes + ' bytes to ' + r.path;
+    }
+
+    if (tool.name === 'list_dir') {
+      const lines = (r.entries || []).map((entry) => {
+        const kind = entry.type === 'dir' ? 'dir ' : entry.type === 'symlink' ? 'link' : 'file';
+        return kind + '  ' + entry.name;
+      });
+      return lines.join('\n') + '\n\n[' + r.total + ' entries in ' + r.path + (r.truncated ? ', truncated' : '') + ']';
+    }
+
+    return JSON.stringify(r, null, 2);
+  }
+
+  function addTool(tool) {
+    const card = el('div', 'tool');
+    const head = el('div', 'tool-head');
+    head.appendChild(el('span', 'name mono', tool.name));
+    head.appendChild(el('span', 'arg mono', formatArgs(tool)));
+
+    const failed = !tool.result || tool.result.error;
+    const seconds = tool.duration_ms === null || tool.duration_ms === undefined
+      ? ''
+      : ' · ' + (tool.duration_ms / 1000).toFixed(1) + 's';
+    const label = failed ? '✗ error' : '✓ done';
+    const status = el('span', 'ok mono' + (failed ? ' bad' : ''), label + seconds);
+
+    head.appendChild(status);
+    card.appendChild(head);
+    card.appendChild(el('div', 'tool-body mono', formatResult(tool)));
+    stream.appendChild(card);
+    scrollStream();
+  }
+
+  function renderStats(stats) {
+    const value = stats || { messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 };
+    const grid = $('stats');
+    grid.textContent = '';
+    const items = [
+      [String(value.toolCalls), 'TOOL CALLS'],
+      [(value.toolMs / 1000).toFixed(1) + 's', 'TOOL TIME'],
+      [String(value.tokens), 'TOKENS'],
+      [String(value.messages), 'MESSAGES'],
+    ];
+    for (const [big, small] of items) {
+      const box = el('div', 'stat');
+      box.appendChild(el('b', '', big));
+      box.appendChild(el('span', '', small));
+      grid.appendChild(box);
+    }
+  }
+
+  function providerName(provider) {
+    return provider === 'local' ? 'Local model' : 'API model';
+  }
+
+  function renderEngine(data) {
+    const engine = $('engine');
+    engine.textContent = '';
+    const ready = data.doctor && data.doctor.ok;
+    engine.appendChild(el('strong', '', providerName(data.config.provider)));
+    engine.appendChild(document.createTextNode(data.config.model));
+    engine.appendChild(el('br'));
+    engine.appendChild(el('span', ready ? 'ready' : 'notready', ready ? '● Ready' : '● Check setup'));
+    engine.appendChild(el('br'));
+    engine.appendChild(document.createTextNode(data.config.baseUrl));
+
+    $('modelChip').textContent = data.config.model;
+    $('toolsChip').textContent = data.tools.length + ' tools';
+    $('topProvider').textContent = (data.config.provider === 'local' ? 'Local' : 'API') + ' · ' + data.config.baseUrl;
+    $('topDot').className = ready ? 'green-dot' : 'amber-dot';
+    $('footDot').className = ready ? 'green-dot' : 'amber-dot';
+    $('footText').textContent = ready ? 'Ready · v' + data.version : 'Check setup · v' + data.version;
+  }
+
+  function checkIcon(status) {
+    if (status === 'pass') return { cls: 'ic ok', text: '✓' };
+    if (status === 'fail') return { cls: 'ic warn', text: '✗' };
+    return { cls: 'ic skip', text: '–' };
+  }
+
+  function renderDoctor(doctor) {
+    const box = $('doctor');
+    box.textContent = '';
+    if (!doctor || !Array.isArray(doctor.checks)) {
+      box.appendChild(el('p', 'muted', 'No setup check result.'));
+      return;
+    }
+    for (const check of doctor.checks) {
+      const icon = checkIcon(check.status);
+      const row = el('div', 'row');
+      row.appendChild(el('span', icon.cls, icon.text));
+      row.appendChild(el('span', '', check.name));
+      box.appendChild(row);
+      if (check.status !== 'pass' && check.detail) {
+        box.appendChild(el('div', 'check-detail', check.detail));
+      }
+      if (check.status === 'fail') {
+        for (const fix of check.fix || []) {
+          box.appendChild(el('div', 'check-fix', 'Fix: ' + fix));
+        }
+      }
+    }
+  }
+
+  function renderTools(tools) {
+    const box = $('toolsList');
+    box.textContent = '';
+    for (const name of tools) {
+      const row = el('div', 'row');
+      row.appendChild(el('span', 'ic ok', '✓'));
+      row.appendChild(el('span', '', TOOL_LABELS[name] || name));
+      box.appendChild(row);
+    }
+  }
+
+  async function loadStatus() {
+    try {
+      const res = await fetch('/api/status');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      renderEngine(data);
+      renderDoctor(data.doctor);
+      renderStats(data.stats);
+      renderTools(data.tools);
+    } catch (error) {
+      $('engine').textContent = 'Status is not available: ' + error.message;
+    }
+  }
+
+  async function refreshDoctor() {
+    const button = $('refreshDoctor');
+    button.disabled = true;
+    button.textContent = 'Checking…';
+    try {
+      const res = await fetch('/api/doctor');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      renderDoctor(data);
+    } catch (error) {
+      $('doctor').textContent = 'Check failed: ' + error.message;
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Refresh';
+    }
+  }
+
+  function updateBusy() {
+    sendBtn.disabled = state.busy;
+    input.disabled = state.busy;
+    input.placeholder = state.busy ? 'JARVIS is working…' : 'Ask JARVIS to do something on your PC…';
+  }
+
+  async function send() {
+    if (state.busy) return;
+    const text = input.value.trim();
+    if (!text) return;
+
+    state.busy = true;
+    input.value = '';
+    autoGrow();
+    updateBusy();
+    addMessage('user', text);
+
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text }),
+      });
+      let data;
+      try {
+        data = await res.json();
+      } catch {
+        data = { error: 'The server returned an invalid reply (HTTP ' + res.status + ').' };
+      }
+
+      for (const tool of data.tools || []) addTool(tool);
+
+      if (!res.ok) {
+        addError(data.error || ('Request failed (HTTP ' + res.status + ').'));
+      } else if (data.reply) {
+        addMessage('ai', data.reply);
+      } else {
+        addMessage('ai', '(The model returned an empty reply.)');
+      }
+      if (data.stats) renderStats(data.stats);
+    } catch (error) {
+      addError('Cannot reach the JARVIS server. Is the terminal still open? (' + error.message + ')');
+    } finally {
+      state.busy = false;
+      updateBusy();
+      input.focus();
+    }
+  }
+
+  async function newChat() {
+    if (state.busy) return;
+    try {
+      await fetch('/api/clear', { method: 'POST' });
+    } catch {
+      // The stream is still cleared locally.
+    }
+    stream.textContent = '';
+    addIntro();
+    renderStats({ messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 });
+    input.focus();
+  }
+
+  function autoGrow() {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+  }
+
+  sendBtn.addEventListener('click', send);
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      send();
+    }
+  });
+  input.addEventListener('input', autoGrow);
+  $('newChat').addEventListener('click', newChat);
+  $('refreshDoctor').addEventListener('click', refreshDoctor);
+  $('examples').addEventListener('click', (event) => {
+    const button = event.target.closest('.example');
+    if (!button || state.busy) return;
+    input.value = button.textContent.trim();
+    autoGrow();
+    input.focus();
+  });
+
+  addIntro();
+  loadStatus();
+})();
+</script>
+</body>
+</html>
