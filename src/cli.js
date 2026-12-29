@@ -4,6 +4,7 @@ import readline from 'node:readline/promises';
 import { VERSION, loadConfig, loadDotEnv } from './config.js';
 import { createHistory, runAgentTurn } from './agent.js';
 import { formatDoctorReport, runDoctor } from './doctor.js';
+import { startUiServer } from './ui.js';
 
 export const HELP_TEXT = `JARVIS Linux agent - full-access AI agent for your PC
 
@@ -16,6 +17,8 @@ Options:
   --cwd <path>            Working directory for the agent (default: current directory)
   --max-steps <number>    Max model and tool rounds per message (default: 20)
   --doctor                Check Node, model endpoint, configured model, and API settings
+  --ui                    Start the local web UI and open it in your browser
+  --port <number>         Port for the web UI (default: 4317)
   -h, --help              Show this help
   -v, --version           Show the version
 
@@ -36,6 +39,27 @@ Examples:
   Create a Python script that lists large files and run it
 `;
 
+const VALUE_OPTIONS = {
+  '--provider': 'provider',
+  '--model': 'model',
+  '--cwd': 'cwd',
+  '--max-steps': 'maxSteps',
+  '--port': 'port',
+};
+
+function setOption(options, name, value) {
+  const key = VALUE_OPTIONS[name];
+  if (key === 'port') {
+    const number = Number(value);
+    if (!/^\d+$/.test(value) || !Number.isInteger(number) || number < 0 || number > 65535) {
+      throw new Error(`Option ${name} needs a whole number from 0 to 65535.`);
+    }
+    options.port = number;
+  } else {
+    options[key] = value;
+  }
+}
+
 export function parseArgs(argv) {
   const options = {
     help: false,
@@ -44,14 +68,10 @@ export function parseArgs(argv) {
     model: null,
     cwd: null,
     maxSteps: null,
+    port: null,
     doctor: false,
+    ui: false,
     prompt: [],
-  };
-  const valueOptions = {
-    '--provider': 'provider',
-    '--model': 'model',
-    '--cwd': 'cwd',
-    '--max-steps': 'maxSteps',
   };
 
   const args = [...argv];
@@ -63,20 +83,22 @@ export function parseArgs(argv) {
       options.version = true;
     } else if (arg === '--doctor') {
       options.doctor = true;
+    } else if (arg === '--ui') {
+      options.ui = true;
     } else if (arg === '--') {
       options.prompt.push(...args);
       break;
-    } else if (valueOptions[arg]) {
+    } else if (VALUE_OPTIONS[arg]) {
       const value = args.shift();
       if (value === undefined || value === '') throw new Error(`Option ${arg} needs a value.`);
-      options[valueOptions[arg]] = value;
+      setOption(options, arg, value);
     } else if (arg.startsWith('--') && arg.includes('=')) {
       const index = arg.indexOf('=');
       const name = arg.slice(0, index);
       const value = arg.slice(index + 1);
-      if (!valueOptions[name]) throw new Error(`Unknown option: ${name}`);
+      if (!VALUE_OPTIONS[name]) throw new Error(`Unknown option: ${name}`);
       if (value === '') throw new Error(`Option ${name} needs a value.`);
-      options[valueOptions[name]] = value;
+      setOption(options, name, value);
     } else if (arg.startsWith('-') && arg.length > 1) {
       throw new Error(`Unknown option: ${arg}`);
     } else {
@@ -151,6 +173,11 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     return 0;
   }
 
+  if (options.ui && options.prompt.length > 0) {
+    warn('Error: --ui cannot be used with a prompt.');
+    return 1;
+  }
+
   if (io.loadEnv !== false) loadDotEnv(path.join(cwd, '.env'), env);
 
   const workDir = options.cwd ? path.resolve(cwd, options.cwd) : cwd;
@@ -180,6 +207,26 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   } catch (error) {
     warn(`Error: ${error.message}`);
     return 1;
+  }
+
+  if (options.ui) {
+    let ui;
+    try {
+      ui = await startUiServer({ config, env, fetchImpl, port: options.port });
+    } catch (error) {
+      warn(`Error: ${error.message}`);
+      return 1;
+    }
+    log(`JARVIS web UI: ${ui.url}`);
+    log('Open this address in your browser. Press Ctrl+C to stop.');
+    await new Promise((resolve) => {
+      const stop = () => {
+        ui.close().then(resolve, resolve);
+      };
+      process.once('SIGINT', stop);
+      process.once('SIGTERM', stop);
+    });
+    return 0;
   }
 
   const state = { history: createHistory(config) };

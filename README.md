@@ -9,7 +9,7 @@ It uses a local model through Ollama, or an API model through any OpenAI-compati
 - Runs shell commands, installs packages, uses git, and manages services.
 - Reads, writes, and lists files anywhere your user account can access.
 - Runs tools in a loop: the model asks for a tool, JARVIS runs it, and the model reads the result.
-- Works in one-shot mode or in an interactive chat.
+- Works in one-shot mode, in an interactive chat, or in a local web UI.
 
 ## Requirements
 
@@ -135,9 +135,37 @@ jarvis [options] [prompt...]
   --cwd <path>            Working directory for the agent
   --max-steps <number>    Maximum model and tool rounds per message
   --doctor                Check Node, model endpoint, active model, and API settings
+  --ui                    Start the local web UI and open it in your browser
+  --port <number>         Port for the web UI (default: 4317)
   -h, --help              Show help
   -v, --version           Show the version
 ```
+
+## Web UI
+
+Start a local web page for JARVIS:
+
+```bash
+jarvis --ui
+```
+
+It prints an address such as `http://127.0.0.1:4317/`. Open it in your browser.
+
+- The page uses the same agent, tools, config, and working directory as the terminal chat.
+- Each tool call shows its name, arguments, result, and run time.
+- The right panel shows the model, the setup check results, and session stats.
+- `New chat` clears the conversation history and the session stats.
+
+The server listens on `127.0.0.1` only. Other computers on your network cannot reach it.
+Press `Ctrl+C` in the terminal to stop it.
+
+Use `--port` to pick another port:
+
+```bash
+jarvis --ui --port 8080
+```
+
+Do not expose this port to the public internet. The page can run shell commands with your user permissions.
 
 ## Chat commands
 
@@ -173,7 +201,7 @@ All tools run without a confirmation prompt. This is a full-access agent.
 npm test
 ```
 
-The tests use a fake model, a temp directory, and real local file and shell tools. They do not need Ollama or an API key.
+The tests use a fake model, a temp directory, and real local file and shell tools. They do not need Ollama or an API key. The web UI tests start the local server on a free port and call it with HTTP requests.
 
 ## How it works
 
