@@ -43,7 +43,7 @@ function readLimit(value, fallback, { min = 1, max = Number.MAX_SAFE_INTEGER } =
   return Math.min(max, Math.max(min, parsed));
 }
 
-export function loadConfig({ env = process.env, cwd = process.cwd(), provider, model, maxSteps } = {}) {
+export function loadConfig({ env = process.env, cwd = process.cwd(), provider, model, maxSteps, requireApiKey = true } = {}) {
   const selected = String(provider || env.JARVIS_PROVIDER || 'local').trim().toLowerCase();
   if (!PROVIDERS.has(selected)) {
     throw new Error(`Unknown provider "${selected}". Use "local" or "api".`);
@@ -62,7 +62,7 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), provider, m
     baseUrl = (env.JARVIS_API_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
     modelName = model || env.JARVIS_API_MODEL || 'gpt-4o-mini';
     apiKey = env.JARVIS_API_KEY || '';
-    if (!apiKey) {
+    if (!apiKey && requireApiKey) {
       throw new Error('JARVIS_API_KEY is not set. Add it to .env or export it, or use --provider local.');
     }
   }

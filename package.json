@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node bin/jarvis.js",
-    "test": "node --test test/agent.test.js"
+    "test": "node --test test/agent.test.js test/doctor.test.js"
   },
   "engines": {
     "node": ">=18.0.0"
