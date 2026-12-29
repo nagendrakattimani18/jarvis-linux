@@ -1,6 +1,6 @@
 {
   "name": "jarvis-linux",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local-first AI agent for Linux PCs with full shell and file access. Uses Ollama local models or any OpenAI-compatible API.",
   "type": "module",
   "bin": {
@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node bin/jarvis.js",
-    "test": "node --test test/agent.test.js test/doctor.test.js"
+    "test": "node --test test/agent.test.js test/doctor.test.js test/ui.test.js"
   },
   "engines": {
     "node": ">=18.0.0"
