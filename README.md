@@ -34,6 +34,25 @@ jarvis --version
 
 If you do not want a global install, use `node bin/jarvis.js` instead of `jarvis` in the examples below.
 
+## Check your setup
+
+Run the doctor before you start, or when a model call fails:
+
+```bash
+jarvis --doctor
+```
+
+It checks:
+
+- Your Node.js version (18 or newer is needed).
+- Your API settings: provider, base URL, model, and API key when API mode is used.
+- The model endpoint: it calls `GET <base-url>/models`.
+- Whether the configured model is in the endpoint model list.
+
+It prints `[PASS]`, `[FAIL]`, or `[SKIP]` for each check. Each failure has a `Fix:` line.
+The command exits with code 0 when all checks pass and 1 when a check fails.
+It does not print your API key.
+
 ## Use a local model (Ollama)
 
 1. Install Ollama from <https://ollama.com/download> and make sure it is running. If it is not running, start it with `ollama serve`.
@@ -115,6 +134,7 @@ jarvis [options] [prompt...]
   --model <name>          Model name
   --cwd <path>            Working directory for the agent
   --max-steps <number>    Maximum model and tool rounds per message
+  --doctor                Check Node, model endpoint, active model, and API settings
   -h, --help              Show help
   -v, --version           Show the version
 ```

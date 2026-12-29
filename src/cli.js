@@ -3,6 +3,7 @@ import process from 'node:process';
 import readline from 'node:readline/promises';
 import { VERSION, loadConfig, loadDotEnv } from './config.js';
 import { createHistory, runAgentTurn } from './agent.js';
+import { formatDoctorReport, runDoctor } from './doctor.js';
 
 export const HELP_TEXT = `JARVIS Linux agent - full-access AI agent for your PC
 
@@ -14,6 +15,7 @@ Options:
   --model <name>          Model name (default: JARVIS_LOCAL_MODEL or JARVIS_API_MODEL)
   --cwd <path>            Working directory for the agent (default: current directory)
   --max-steps <number>    Max model and tool rounds per message (default: 20)
+  --doctor                Check Node, model endpoint, configured model, and API settings
   -h, --help              Show this help
   -v, --version           Show the version
 
@@ -42,6 +44,7 @@ export function parseArgs(argv) {
     model: null,
     cwd: null,
     maxSteps: null,
+    doctor: false,
     prompt: [],
   };
   const valueOptions = {
@@ -58,6 +61,8 @@ export function parseArgs(argv) {
       options.help = true;
     } else if (arg === '-v' || arg === '--version') {
       options.version = true;
+    } else if (arg === '--doctor') {
+      options.doctor = true;
     } else if (arg === '--') {
       options.prompt.push(...args);
       break;
@@ -148,9 +153,23 @@ export async function main(argv = process.argv.slice(2), io = {}) {
 
   if (io.loadEnv !== false) loadDotEnv(path.join(cwd, '.env'), env);
 
+  const workDir = options.cwd ? path.resolve(cwd, options.cwd) : cwd;
+
+  if (options.doctor) {
+    const report = await runDoctor({
+      env,
+      cwd: workDir,
+      provider: options.provider,
+      model: options.model,
+      fetchImpl,
+      nodeVersion: io.nodeVersion,
+    });
+    log(formatDoctorReport(report));
+    return report.ok ? 0 : 1;
+  }
+
   let config;
   try {
-    const workDir = options.cwd ? path.resolve(cwd, options.cwd) : cwd;
     config = loadConfig({
       env,
       cwd: workDir,
