@@ -204,7 +204,7 @@ test('shell tool runs real commands and returns output and exit codes', async ()
     assert.equal(bad.ok, false);
     assert.equal(bad.exit_code, 3);
 
-    const created = await executeTool('shell', { command: 'node -e "require(\\'fs\\').writeFileSync(\\'made-by-shell.txt\\', \\'ok\\')"' }, config);
+    const created = await executeTool('shell', { command: 'node -e "require(\'fs\').writeFileSync(\'made-by-shell.txt\', \'ok\')"' }, config);
     assert.equal(created.ok, true);
     assert.equal(await fs.readFile(path.join(dir, 'made-by-shell.txt'), 'utf8'), 'ok');
   });
