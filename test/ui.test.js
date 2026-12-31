@@ -35,7 +35,11 @@ function makeModelFetch({ models = ['qwen2.5-coder:7b'], replies = [] } = {}) {
 
 async function withUi(fn, { env = {}, setup } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-ui-test-'));
-  const testEnv = { JARVIS_SUBAGENTS_FILE: path.join(dir, 'subagents.json'), ...env };
+  const testEnv = {
+    JARVIS_SUBAGENTS_FILE: path.join(dir, 'subagents.json'),
+    JARVIS_CONFIG_FILE: path.join(dir, 'config.json'),
+    ...env,
+  };
   const config = loadConfig({ env: testEnv, cwd: dir });
   const fake = setup ? setup(config, dir) : makeModelFetch();
   const ui = await startUiServer({ config, env: testEnv, fetchImpl: fake, port: 0 });
@@ -91,9 +95,16 @@ test('web UI serves the page on localhost with the chat, composer, and status pa
       assert.match(html, new RegExp(`data-view="${view}"`));
       assert.match(html, new RegExp(`id="view-${view}"`));
     }
+    assert.match(html, /id="settingsForm"/);
+    assert.match(html, /id="settingProvider"/);
+    assert.match(html, /id="settingModel"/);
+    assert.match(html, /id="settingSave"/);
+    assert.match(html, /value="local"/);
+    assert.match(html, /value="api"/);
     assert.match(html, /\/api\/agents/);
     assert.match(html, /\/api\/chat/);
     assert.match(html, /\/api\/status/);
+    assert.match(html, /\/api\/settings/);
     assert.doesNotMatch(html, /<\/script>\s*<\/script>/);
   });
 });
@@ -102,10 +113,12 @@ test('GET /api/status returns config, tools, doctor checks, and zero session sta
   await withUi(async ({ ui, fake }) => {
     const { res, data } = await getJson(new URL('/api/status', ui.url));
     assert.equal(res.status, 200);
-    assert.equal(data.version, '0.6.0');
+    assert.equal(data.version, '0.7.0');
     assert.equal(data.config.provider, 'local');
     assert.equal(data.config.model, 'qwen2.5-coder:7b');
     assert.equal(data.config.baseUrl, 'http://127.0.0.1:11434/v1');
+    assert.deepEqual(data.config.models, { local: 'qwen2.5-coder:7b', api: 'gpt-4o-mini' });
+    assert.match(data.config.settingsFile, /config\.json$/);
     assert.deepEqual(data.tools, [
       'shell',
       'read_file',
@@ -126,6 +139,151 @@ test('GET /api/status returns config, tools, doctor checks, and zero session sta
     assert.deepEqual(data.stats, { messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 });
     assert.ok(fake.calls.some((call) => call.method === 'GET' && call.url.endsWith('/models')));
   });
+});
+
+test('POST /api/settings saves provider and model, uses them for chat, and keeps them for the next start', async () => {
+  const replies = [{ choices: [{ message: { role: 'assistant', content: 'API answer.' } }], usage: { total_tokens: 7 } }];
+  await withUi(
+    async ({ ui, fake, dir }) => {
+      const postSettings = (body) =>
+        getJson(new URL('/api/settings', ui.url), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+
+      const before = await getJson(new URL('/api/status', ui.url));
+      assert.equal(before.data.config.provider, 'local');
+      assert.equal(before.data.config.model, 'qwen2.5-coder:7b');
+
+      const saved = await postSettings({ provider: 'api', model: 'gpt-4o-test' });
+      assert.equal(saved.res.status, 200);
+      assert.equal(saved.data.ok, true);
+      assert.equal(saved.data.settings.provider, 'api');
+      assert.equal(saved.data.settings.model, 'gpt-4o-test');
+      assert.equal(saved.data.settings.configFile, path.join(dir, 'config.json'));
+
+      const file = JSON.parse(await fs.readFile(path.join(dir, 'config.json'), 'utf8'));
+      assert.equal(file.version, 1);
+      assert.equal(file.provider, 'api');
+      assert.deepEqual(file.models, { local: 'qwen2.5-coder:7b', api: 'gpt-4o-test' });
+
+      const status = await getJson(new URL('/api/status', ui.url));
+      assert.equal(status.data.config.provider, 'api');
+      assert.equal(status.data.config.model, 'gpt-4o-test');
+      assert.equal(status.data.config.baseUrl, 'https://api.openai.com/v1');
+      assert.deepEqual(status.data.config.models, { local: 'qwen2.5-coder:7b', api: 'gpt-4o-test' });
+      assert.equal(status.data.doctor.ok, true);
+
+      const chat = await getJson(new URL('/api/chat', ui.url), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'hello api' }),
+      });
+      assert.equal(chat.res.status, 200);
+      assert.equal(chat.data.reply, 'API answer.');
+      const call = fake.calls.filter((item) => item.method === 'POST').at(-1);
+      assert.equal(call.url, 'https://api.openai.com/v1/chat/completions');
+      assert.equal(call.body.model, 'gpt-4o-test');
+      assert.equal(call.options.headers.Authorization, 'Bearer test-key');
+
+      const switched = await postSettings({ provider: 'local', model: 'llama3.2:3b' });
+      assert.equal(switched.res.status, 200);
+      assert.equal(switched.data.settings.provider, 'local');
+      assert.equal(switched.data.settings.model, 'llama3.2:3b');
+      const savedAgain = JSON.parse(await fs.readFile(path.join(dir, 'config.json'), 'utf8'));
+      assert.equal(savedAgain.provider, 'local');
+      assert.deepEqual(savedAgain.models, { local: 'llama3.2:3b', api: 'gpt-4o-test' });
+      const localStatus = await getJson(new URL('/api/status', ui.url));
+      assert.equal(localStatus.data.config.provider, 'local');
+      assert.equal(localStatus.data.config.model, 'llama3.2:3b');
+      assert.equal(localStatus.data.config.baseUrl, 'http://127.0.0.1:11434/v1');
+
+      const env = { JARVIS_CONFIG_FILE: path.join(dir, 'config.json'), JARVIS_API_KEY: 'test-key' };
+      const reloaded = loadConfig({ env, cwd: dir });
+      assert.equal(reloaded.provider, 'local');
+      assert.equal(reloaded.model, 'llama3.2:3b');
+      assert.equal(reloaded.models.api, 'gpt-4o-test');
+
+      const fromEnv = loadConfig({ env: { ...env, JARVIS_PROVIDER: 'api', JARVIS_API_MODEL: 'env-model' }, cwd: dir });
+      assert.equal(fromEnv.provider, 'api');
+      assert.equal(fromEnv.model, 'env-model');
+      assert.equal(fromEnv.baseUrl, 'https://api.openai.com/v1');
+    },
+    {
+      env: { JARVIS_API_KEY: 'test-key' },
+      setup: () => makeModelFetch({ models: ['qwen2.5-coder:7b', 'gpt-4o-test'], replies }),
+    },
+  );
+});
+
+test('POST /api/settings rejects bad input and leaves the saved file unchanged', async () => {
+  await withUi(async ({ ui, dir }) => {
+    const postSettings = (body) =>
+      getJson(new URL('/api/settings', ui.url), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+    const missingProvider = await postSettings({ model: 'x' });
+    assert.equal(missingProvider.res.status, 400);
+    assert.match(missingProvider.data.error, /Provider must be "local" or "api"/);
+
+    const unknownProvider = await postSettings({ provider: 'cloud', model: 'x' });
+    assert.equal(unknownProvider.res.status, 400);
+    assert.match(unknownProvider.data.error, /Provider must be "local" or "api"/);
+
+    const emptyModel = await postSettings({ provider: 'local', model: '   ' });
+    assert.equal(emptyModel.res.status, 400);
+    assert.match(emptyModel.data.error, /Model is required/);
+
+    const longModel = await postSettings({ provider: 'local', model: 'x'.repeat(201) });
+    assert.equal(longModel.res.status, 400);
+    assert.match(longModel.data.error, /too long/);
+
+    const noKey = await postSettings({ provider: 'api', model: 'gpt-4o-mini' });
+    assert.equal(noKey.res.status, 400);
+    assert.match(noKey.data.error, /JARVIS_API_KEY is not set/);
+
+    const badJson = await getJson(new URL('/api/settings', ui.url), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{oops',
+    });
+    assert.equal(badJson.res.status, 400);
+    assert.match(badJson.data.error, /not valid JSON/);
+
+    await assert.rejects(fs.access(path.join(dir, 'config.json')));
+
+    const saved = await postSettings({ provider: 'local', model: 'llama3.2:3b' });
+    assert.equal(saved.res.status, 200);
+    assert.equal(saved.data.settings.model, 'llama3.2:3b');
+
+    const badAfter = await postSettings({ provider: 'api', model: 'gpt-4o-mini' });
+    assert.equal(badAfter.res.status, 400);
+    const file = JSON.parse(await fs.readFile(path.join(dir, 'config.json'), 'utf8'));
+    assert.equal(file.provider, 'local');
+    assert.equal(file.models.local, 'llama3.2:3b');
+
+    const status = await getJson(new URL('/api/status', ui.url));
+    assert.equal(status.data.config.provider, 'local');
+    assert.equal(status.data.config.model, 'llama3.2:3b');
+  });
+
+  await withUi(
+    async ({ ui, dir }) => {
+      const res = await getJson(new URL('/api/settings', ui.url), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'api', model: 'gpt-4o-mini' }),
+      });
+      assert.equal(res.res.status, 400);
+      assert.match(res.data.error, /JARVIS_API_KEY is not set/);
+      await assert.rejects(fs.access(path.join(dir, 'config.json')));
+    },
+    { env: { JARVIS_PROVIDER: 'local' } },
+  );
 });
 
 test('POST /api/chat runs the agent, shows tool calls, keeps history, and clears the session', async () => {
