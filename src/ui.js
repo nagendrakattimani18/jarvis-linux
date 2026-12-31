@@ -1,6 +1,6 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
-import { VERSION } from './config.js';
+import { VERSION, saveSettings } from './config.js';
 import { createHistory, runAgentTurn, toolDefinitionsFor } from './agent.js';
 import { runDoctor } from './doctor.js';
 import {
@@ -105,9 +105,11 @@ export async function startUiServer({
       config: {
         provider: config.provider,
         model: config.model,
+        models: { ...(config.models || {}) },
         baseUrl: config.baseUrl,
         cwd: config.cwd,
         maxSteps: config.maxSteps,
+        settingsFile: config.settingsFile,
       },
       tools: toolDefinitionsFor().map((tool) => tool.function.name),
       doctor: summarizeDoctor(report),
@@ -201,6 +203,25 @@ export async function startUiServer({
 
     if (req.method === 'GET' && pathname === '/api/status') {
       sendJson(res, 200, await runStatus());
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/settings') {
+      try {
+        const body = await readJson(req);
+        const result = await saveSettings(config, body, env);
+        Object.assign(config, result.config);
+        sendJson(res, 200, {
+          ok: true,
+          settings: {
+            provider: config.provider,
+            model: config.model,
+            configFile: config.settingsFile,
+          },
+        });
+      } catch (error) {
+        sendJson(res, error.status || 400, { error: error?.message || String(error) });
+      }
       return;
     }
 
