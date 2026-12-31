@@ -190,6 +190,76 @@ test('file tools read, write, and list files without a sandbox', async () => {
   });
 });
 
+test('edit_file replaces exact text, stops on bad matches, and supports replace_all', async () => {
+  await withTempDir(async (dir) => {
+    const config = loadConfig({ env: {}, cwd: dir });
+    const file = path.join(dir, 'code.txt');
+    await fs.writeFile(file, 'line one\nconst a = 1;\nline three\nconst b = 1;\n', 'utf8');
+
+    const edit = await executeTool(
+      'edit_file',
+      { path: 'code.txt', old_text: 'const a = 1;', new_text: 'const a = 2;' },
+      config,
+    );
+    assert.equal(edit.ok, true);
+    assert.equal(edit.path, file);
+    assert.equal(edit.replacements, 1);
+    assert.equal(edit.first_line, 2);
+    assert.equal(await fs.readFile(file, 'utf8'), 'line one\nconst a = 2;\nline three\nconst b = 1;\n');
+
+    const missing = await executeTool(
+      'edit_file',
+      { path: 'code.txt', old_text: 'not in the file', new_text: 'x' },
+      config,
+    );
+    assert.match(missing.error, /old_text was not found/);
+
+    const duplicate = await executeTool(
+      'edit_file',
+      { path: 'code.txt', old_text: 'line ', new_text: 'row ' },
+      config,
+    );
+    assert.match(duplicate.error, /matches 2 places/);
+    assert.equal(await fs.readFile(file, 'utf8'), 'line one\nconst a = 2;\nline three\nconst b = 1;\n');
+
+    const all = await executeTool(
+      'edit_file',
+      { path: 'code.txt', old_text: 'line ', new_text: 'row ', replace_all: true },
+      config,
+    );
+    assert.equal(all.ok, true);
+    assert.equal(all.replacements, 2);
+    assert.equal(all.first_line, 1);
+    assert.equal(await fs.readFile(file, 'utf8'), 'row one\nconst a = 2;\nrow three\nconst b = 1;\n');
+
+    const remove = await executeTool(
+      'edit_file',
+      { path: 'code.txt', old_text: 'const b = 1;\n', new_text: '' },
+      config,
+    );
+    assert.equal(remove.ok, true);
+    assert.equal(await fs.readFile(file, 'utf8'), 'row one\nconst a = 2;\nrow three\n');
+
+    const same = await executeTool(
+      'edit_file',
+      { path: 'code.txt', old_text: 'row', new_text: 'row' },
+      config,
+    );
+    assert.match(same.error, /same/);
+    const emptyOld = await executeTool('edit_file', { path: 'code.txt', old_text: '', new_text: 'x' }, config);
+    assert.match(emptyOld.error, /old_text is required/);
+    const badNew = await executeTool('edit_file', { path: 'code.txt', old_text: 'row', new_text: 5 }, config);
+    assert.match(badNew.error, /new_text must be a string/);
+    const noFile = await executeTool('edit_file', { path: 'nope.txt', old_text: 'a', new_text: 'b' }, config);
+    assert.match(noFile.error, /ENOENT/);
+
+    const binaryPath = path.join(dir, 'bin.dat');
+    await fs.writeFile(binaryPath, Buffer.from([0x61, 0x00, 0x62]));
+    const binary = await executeTool('edit_file', { path: binaryPath, old_text: 'a', new_text: 'b' }, config);
+    assert.match(binary.error, /binary/);
+  });
+});
+
 test('shell tool runs real commands and returns output and exit codes', async () => {
   await withTempDir(async (dir) => {
     const config = loadConfig({ env: {}, cwd: dir });

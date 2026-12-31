@@ -239,7 +239,7 @@ All tools run without a confirmation prompt. This is a full-access agent.
 npm test
 ```
 
-The tests use a fake model, a temp directory, and real local file and shell tools. They do not need Ollama or an API key. The file tool tests cover `edit_file`: a unique match, a missing match, a match that needs `replace_all`, and a binary file. The sub-agent tests use a temp sub-agent file and check the saved file, the tool limits, and the parent and sub-agent model calls. The web UI tests start the local server on a free port and call it with HTTP requests.
+The tests use a fake model, a temp directory, and real local file and shell tools. The file tool tests cover `edit_file`: a unique match, a missing match, a match that needs `replace_all`, and a binary file. They do not need Ollama or an API key. The sub-agent tests use a temp sub-agent file and check the saved file, the tool limits, and the parent and sub-agent model calls. The web UI tests start the local server on a free port and call it with HTTP requests.
 
 ## How it works
 
