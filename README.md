@@ -155,8 +155,8 @@ It prints an address such as `http://127.0.0.1:4317/`. Open it in your browser.
 
 - The page uses the same agent, tools, config, and working directory as the terminal chat.
 - Each tool call shows its name, arguments, result, and run time.
-- The right panel shows the model, saved sub-agents, the setup check results, and session stats.
-- Use the `SUB-AGENTS` card to create, edit, or delete a sub-agent. It lists each saved sub-agent with its tools and model. Press the pencil button to load a sub-agent into the form and change its description, instructions, tools, or model.
+- The sidebar menu has five views: `Dashboard` shows the engine, session stats, and setup check. `Agents` shows the saved sub-agents. `Workspace` is the chat. `Marketplace` lists the built-in tools. `Settings` shows the current engine settings.
+- Use the `Agents` view to create, edit, or delete a sub-agent. It lists each saved sub-agent with its tools and model. Press the pencil button to load a sub-agent into the form and change its description, instructions, tools, or model.
 - `New chat` clears the conversation history and the session stats. Saved sub-agents are kept.
 
 The server listens on `127.0.0.1` only. Other computers on your network cannot reach it.
