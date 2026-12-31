@@ -10,7 +10,7 @@ It uses a local model through Ollama, or an API model through any OpenAI-compati
 - Reads, writes, and lists files anywhere your user account can access.
 - Runs tools in a loop: the model asks for a tool, JARVIS runs it, and the model reads the result.
 - Works in one-shot mode, in an interactive chat, or in a local web UI.
-- Creates, saves, and runs sub-agents with their own instructions, tools, and optional model.
+- Creates, updates, saves, and runs sub-agents with their own instructions, tools, and optional model.
 
 ## Requirements
 
@@ -156,7 +156,7 @@ It prints an address such as `http://127.0.0.1:4317/`. Open it in your browser.
 - The page uses the same agent, tools, config, and working directory as the terminal chat.
 - Each tool call shows its name, arguments, result, and run time.
 - The right panel shows the model, saved sub-agents, the setup check results, and session stats.
-- Use the `SUB-AGENTS` card to create or delete a sub-agent. It lists each saved sub-agent with its tools and model.
+- Use the `SUB-AGENTS` card to create, edit, or delete a sub-agent. It lists each saved sub-agent with its tools and model. Press the pencil button to load a sub-agent into the form and change its description, instructions, tools, or model.
 - `New chat` clears the conversation history and the session stats. Saved sub-agents are kept.
 
 The server listens on `127.0.0.1` only. Other computers on your network cannot reach it.
@@ -173,7 +173,7 @@ Do not expose this port to the public internet. The page can run shell commands 
 ## Sub-agents
 
 A sub-agent is a saved helper with its own name, description, instructions, and tool list. It can also use a different model.
-JARVIS can create and run sub-agents for focused tasks, and the web UI has a `SUB-AGENTS` card for the same job.
+JARVIS can create, update, and run sub-agents for focused tasks, and the web UI has a `SUB-AGENTS` card for the same job.
 
 Ask JARVIS to create one in the terminal or in the web UI:
 
@@ -182,6 +182,8 @@ Create a sub-agent named researcher that reads files, finds facts, and reports t
 ```
 
 Or create one in the web UI `SUB-AGENTS` card. Fill in the name, description, and instructions. Pick the tools and, if you want, a model.
+
+To change a saved sub-agent in the web UI, press the pencil button next to its name. The form loads its current values. Change the description, instructions, tools, or model, then press `Save changes`. The name stays the same.
 
 Saved sub-agents are kept in `~/.jarvis/subagents.json` across sessions. Set `JARVIS_SUBAGENTS_FILE` to use another file.
 
@@ -194,7 +196,7 @@ How sub-agents work:
 - The main agent gets the sub-agent's final reply, the number of steps, and the names of the tools it used.
 - Sub-agent tool calls run with your user permissions, like all other tools.
 
-You can list, run, and delete sub-agents with the sub-agent tools. The main agent uses them when you ask. In the terminal chat, `/agents` lists the saved sub-agents.
+You can update, list, run, and delete sub-agents with the sub-agent tools. The main agent uses them when you ask. For example: "Change the researcher sub-agent to use only read_file and the model gpt-4o-mini." In the terminal chat, `/agents` lists the saved sub-agents.
 
 ## Chat commands
 
@@ -215,6 +217,7 @@ Inside the interactive chat:
 | `write_file` | Creates or overwrites a file and creates parent directories if needed. |
 | `list_dir` | Lists files and folders in a directory. |
 | `create_subagent` | Saves a new sub-agent with a name, description, instructions, optional tool list, and optional model. |
+| `update_subagent` | Changes the description, instructions, tools, or model of a saved sub-agent. Only the fields you give change. |
 | `list_subagents` | Lists the saved sub-agents. |
 | `delete_subagent` | Deletes a saved sub-agent by name. |
 | `run_subagent` | Runs a saved sub-agent on one task in a fresh conversation and returns its final reply. |
