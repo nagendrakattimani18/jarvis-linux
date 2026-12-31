@@ -1,0 +1,612 @@
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const stream = $('stream');
+  const input = $('input');
+  const sendBtn = $('send');
+  const state = { busy: false, agents: [], editing: null, view: 'dashboard', models: { local: 'qwen2.5-coder:7b', api: 'gpt-4o-mini' } };
+
+  const TOOL_LABELS = {
+    shell: 'Shell commands',
+    read_file: 'Read files',
+    write_file: 'Write files',
+    edit_file: 'Edit files',
+    list_dir: 'List folders',
+    create_subagent: 'Create sub-agents',
+    list_subagents: 'List sub-agents',
+    update_subagent: 'Update sub-agents',
+    delete_subagent: 'Delete sub-agents',
+    run_subagent: 'Run sub-agents',
+  };
+
+  const TOOL_DESCRIPTIONS = {
+    shell: 'Run shell commands with your user permissions.',
+    read_file: 'Read a text file, in full or by line range.',
+    write_file: 'Create a new file or replace a whole file.',
+    edit_file: 'Change an existing file by an exact old-text and new-text match.',
+    list_dir: 'List the files and folders in a directory.',
+    create_subagent: 'Save a new sub-agent with its own instructions and tools.',
+    list_subagents: 'List the saved sub-agents.',
+    update_subagent: 'Change the instructions, tools, or model of a saved sub-agent.',
+    delete_subagent: 'Delete a saved sub-agent.',
+    run_subagent: 'Run a saved sub-agent on a task in a fresh conversation.',
+  };
+
+  const INTRO_HTML = 'Ask JARVIS to do real work on this PC. It can run shell commands and read, write, and list files with your user permissions. <b>Every tool call shows the arguments and the result below.</b>';
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function scrollStream() {
+    stream.scrollTop = stream.scrollHeight;
+  }
+
+  function addIntro() {
+    const row = el('div', 'msg ai intro');
+    row.appendChild(el('div', 'av', 'J'));
+    const bubble = el('div', 'bubble');
+    bubble.innerHTML = INTRO_HTML;
+    row.appendChild(bubble);
+    stream.appendChild(row);
+  }
+
+  function addMessage(role, text) {
+    const row = el('div', 'msg ' + role);
+    row.appendChild(el('div', 'av', role === 'user' ? 'YOU' : 'J'));
+    row.appendChild(el('div', 'bubble', text));
+    stream.appendChild(row);
+    scrollStream();
+  }
+
+  function addError(text) {
+    const row = el('div', 'msg ai');
+    row.appendChild(el('div', 'av', 'J'));
+    row.appendChild(el('div', 'bubble error', text));
+    stream.appendChild(row);
+    scrollStream();
+  }
+
+  function formatArgs(tool) {
+    const args = tool.arguments || {};
+    if (tool.name === 'shell') return String(args.command || '');
+    if (tool.name === 'edit_file') return String(args.path || '');
+    if (tool.name === 'create_subagent' || tool.name === 'update_subagent' || tool.name === 'delete_subagent') return String(args.name || '');
+    if (tool.name === 'list_subagents') return '';
+    if (tool.name === 'run_subagent') {
+      const task = String(args.task || '').replace(/\s+/g, ' ');
+      const short = task.length > 60 ? task.slice(0, 57) + '...' : task;
+      return String(args.name || '') + ' · ' + short;
+    }
+    return JSON.stringify(args);
+  }
+
+  function formatResult(tool) {
+    const r = tool.result;
+    if (!r) return 'No result.';
+    if (r.error) return 'Error: ' + r.error;
+
+    if (tool.name === 'shell') {
+      let out = '';
+      if (r.stdout) out += String(r.stdout).replace(/\s+$/, '');
+      if (r.stderr) out += (out ? '\n' : '') + '[stderr]\n' + String(r.stderr).replace(/\s+$/, '');
+      const status = r.timed_out ? 'timed out' : 'exit ' + r.exit_code;
+      if (!out.trim()) out = '(' + status + ')';
+      if (r.truncated) out += '\n[output truncated]';
+      return out;
+    }
+
+    if (tool.name === 'read_file') {
+      let out = String(r.content || '');
+      out += '\n\n[lines ' + r.start_line + '-' + r.end_line + ' of ' + r.total_lines + (r.truncated ? ', truncated' : '') + ']';
+      return out;
+    }
+
+    if (tool.name === 'write_file') {
+      return 'Wrote ' + r.bytes + ' bytes to ' + r.path;
+    }
+
+    if (tool.name === 'edit_file') {
+      const count = r.replacements === 1 ? '1 place' : r.replacements + ' places';
+      return 'Changed ' + count + ' in ' + r.path + ' (line ' + r.first_line + ') · ' + r.bytes + ' bytes';
+    }
+
+    if (tool.name === 'list_dir') {
+      const lines = (r.entries || []).map((entry) => {
+        const kind = entry.type === 'dir' ? 'dir ' : entry.type === 'symlink' ? 'link' : 'file';
+        return kind + '  ' + entry.name;
+      });
+      return lines.join('\n') + '\n\n[' + r.total + ' entries in ' + r.path + (r.truncated ? ', truncated' : '') + ']';
+    }
+
+    if (tool.name === 'create_subagent') {
+      const agent = r.agent || {};
+      return 'Created sub-agent "' + agent.name + '" · tools: ' + (agent.tools || []).join(', ') + (agent.model ? ' · model: ' + agent.model : '');
+    }
+
+    if (tool.name === 'list_subagents') {
+      if (!r.subagents || r.subagents.length === 0) return 'No saved sub-agents.';
+      return r.subagents.map((agent) => agent.name + ' - ' + agent.description + ' [' + agent.tools.join(', ') + ']').join('\n');
+    }
+
+    if (tool.name === 'update_subagent') {
+      const agent = r.agent || {};
+      return 'Updated sub-agent "' + agent.name + '" · tools: ' + (agent.tools || []).join(', ') + (agent.model ? ' · model: ' + agent.model : '');
+    }
+
+    if (tool.name === 'delete_subagent') {
+      return 'Deleted sub-agent "' + r.deleted + '".';
+    }
+
+    if (tool.name === 'run_subagent') {
+      const used = r.tools_used && r.tools_used.length ? ' · tools: ' + r.tools_used.join(', ') : '';
+      return String(r.reply || '(empty reply)') + '\n\n[agent: ' + r.agent + ' · ' + r.steps + ' steps' + (r.model ? ' · ' + r.model : '') + used + ']';
+    }
+
+    return JSON.stringify(r, null, 2);
+  }
+
+  function addTool(tool) {
+    const card = el('div', 'tool');
+    const head = el('div', 'tool-head');
+    head.appendChild(el('span', 'name mono', tool.name));
+    head.appendChild(el('span', 'arg mono', formatArgs(tool)));
+
+    const failed = !tool.result || tool.result.error;
+    const seconds = tool.duration_ms === null || tool.duration_ms === undefined
+      ? ''
+      : ' · ' + (tool.duration_ms / 1000).toFixed(1) + 's';
+    const label = failed ? '✗ error' : '✓ done';
+    const status = el('span', 'ok mono' + (failed ? ' bad' : ''), label + seconds);
+
+    head.appendChild(status);
+    card.appendChild(head);
+    card.appendChild(el('div', 'tool-body mono', formatResult(tool)));
+    stream.appendChild(card);
+    scrollStream();
+  }
+
+  function renderStats(stats) {
+    const value = stats || { messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 };
+    const grid = $('stats');
+    grid.textContent = '';
+    const items = [
+      [String(value.toolCalls), 'TOOL CALLS'],
+      [(value.toolMs / 1000).toFixed(1) + 's', 'TOOL TIME'],
+      [String(value.tokens), 'TOKENS'],
+      [String(value.messages), 'MESSAGES'],
+    ];
+    for (const [big, small] of items) {
+      const box = el('div', 'stat');
+      box.appendChild(el('b', '', big));
+      box.appendChild(el('span', '', small));
+      grid.appendChild(box);
+    }
+  }
+
+  function providerName(provider) {
+    return provider === 'local' ? 'Local model' : 'API model';
+  }
+
+  function renderEngine(data) {
+    const engine = $('engine');
+    engine.textContent = '';
+    const ready = data.doctor && data.doctor.ok;
+    engine.appendChild(el('strong', '', providerName(data.config.provider)));
+    engine.appendChild(document.createTextNode(data.config.model));
+    engine.appendChild(el('br'));
+    engine.appendChild(el('span', ready ? 'ready' : 'notready', ready ? '● Ready' : '● Check setup'));
+    engine.appendChild(el('br'));
+    engine.appendChild(document.createTextNode(data.config.baseUrl));
+
+    $('modelChip').textContent = data.config.model;
+    $('toolsChip').textContent = data.tools.length + ' tools';
+    $('topProvider').textContent = (data.config.provider === 'local' ? 'Local' : 'API') + ' · ' + data.config.baseUrl;
+    $('topDot').className = ready ? 'green-dot' : 'amber-dot';
+    $('footDot').className = ready ? 'green-dot' : 'amber-dot';
+    $('footText').textContent = ready ? 'Ready · v' + data.version : 'Check setup · v' + data.version;
+  }
+
+  function checkIcon(status) {
+    if (status === 'pass') return { cls: 'ic ok', text: '✓' };
+    if (status === 'fail') return { cls: 'ic warn', text: '✗' };
+    return { cls: 'ic skip', text: '–' };
+  }
+
+  function renderDoctor(doctor) {
+    const box = $('doctor');
+    box.textContent = '';
+    if (!doctor || !Array.isArray(doctor.checks)) {
+      box.appendChild(el('p', 'muted', 'No setup check result.'));
+      return;
+    }
+    for (const check of doctor.checks) {
+      const icon = checkIcon(check.status);
+      const row = el('div', 'row');
+      row.appendChild(el('span', icon.cls, icon.text));
+      row.appendChild(el('span', '', check.name));
+      box.appendChild(row);
+      if (check.status !== 'pass' && check.detail) {
+        box.appendChild(el('div', 'check-detail', check.detail));
+      }
+      if (check.status === 'fail') {
+        for (const fix of check.fix || []) {
+          box.appendChild(el('div', 'check-fix', 'Fix: ' + fix));
+        }
+      }
+    }
+  }
+
+  function renderTools(tools) {
+    const box = $('toolsList');
+    box.textContent = '';
+    for (const name of tools) {
+      const item = el('div', 'market-tool');
+      const top = el('div', 'tool-top');
+      top.appendChild(el('span', 'tool-name mono', name));
+      top.appendChild(el('span', 'tool-label', TOOL_LABELS[name] || name));
+      item.appendChild(top);
+      item.appendChild(el('div', 'tool-desc', TOOL_DESCRIPTIONS[name] || 'Built-in JARVIS tool.'));
+      box.appendChild(item);
+    }
+  }
+
+  function renderSettings(data) {
+    const cfg = data.config || {};
+    const models = cfg.models || {};
+    state.models = {
+      local: models.local || (cfg.provider === 'local' ? cfg.model : 'qwen2.5-coder:7b'),
+      api: models.api || (cfg.provider === 'api' ? cfg.model : 'gpt-4o-mini'),
+    };
+    $('settingProvider').value = cfg.provider === 'api' ? 'api' : 'local';
+    $('settingModel').value = cfg.model || '';
+    const box = $('settingsConfig');
+    box.textContent = '';
+    const rows = [
+      ['Endpoint', cfg.baseUrl || ''],
+      ['Working folder', cfg.cwd || ''],
+      ['Max steps per message', String(cfg.maxSteps ?? '')],
+      ['Config file', cfg.settingsFile || ''],
+    ];
+    for (const [label, value] of rows) {
+      const row = el('div', 'cfg-row');
+      row.appendChild(el('span', '', label));
+      row.appendChild(el('span', 'mono', value));
+      box.appendChild(row);
+    }
+  }
+
+  function syncModelForProvider() {
+    const provider = $('settingProvider').value === 'api' ? 'api' : 'local';
+    $('settingModel').value = state.models[provider] || '';
+    $('settingsMsg').textContent = '';
+    $('settingsMsg').className = 'agent-msg';
+  }
+
+  async function submitSettings(event) {
+    event.preventDefault();
+    const button = $('settingSave');
+    const msg = $('settingsMsg');
+    const provider = $('settingProvider').value;
+    const model = $('settingModel').value.trim();
+    if (!model) {
+      msg.className = 'agent-msg';
+      msg.textContent = 'Model is required.';
+      return;
+    }
+    button.disabled = true;
+    msg.className = 'agent-msg';
+    msg.textContent = 'Saving…';
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, model }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      await loadStatus();
+      msg.className = 'agent-msg ok';
+      msg.textContent = 'Saved. New messages use ' + providerName(data.settings.provider) + ' · ' + data.settings.model + '.';
+    } catch (error) {
+      msg.className = 'agent-msg';
+      msg.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function showView(name) {
+    const names = ['dashboard', 'agents', 'workspace', 'marketplace', 'settings'];
+    const next = names.includes(name) ? name : 'dashboard';
+    state.view = next;
+    for (const view of names) {
+      const node = $('view-' + view);
+      if (node) node.classList.toggle('hidden', view !== next);
+    }
+    for (const button of document.querySelectorAll('#sideNav .navbtn[data-view]')) {
+      const on = button.dataset.view === next;
+      button.classList.toggle('on', on);
+      if (on) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+    if (next === 'workspace') input.focus();
+  }
+
+  function renderAgents(subagents) {
+    state.agents = Array.isArray(subagents) ? subagents : [];
+    const box = $('agentsList');
+    box.textContent = '';
+    if (state.agents.length === 0) {
+      box.appendChild(el('p', 'muted', 'No sub-agents yet. Ask JARVIS to create one, or use the form below.'));
+      if (state.editing) cancelEdit();
+      return;
+    }
+    if (state.editing && !state.agents.some((agent) => agent.name === state.editing)) cancelEdit();
+    for (const agent of state.agents) {
+      const item = el('div', 'agent-item');
+      const top = el('div', 'agent-top');
+      top.appendChild(el('span', 'agent-name mono', agent.name));
+      const btns = el('div', 'agent-btns');
+      const edit = el('button', 'agent-edit', '✎');
+      edit.type = 'button';
+      edit.dataset.name = agent.name;
+      edit.title = 'Edit ' + agent.name;
+      edit.setAttribute('aria-label', 'Edit ' + agent.name);
+      btns.appendChild(edit);
+      const del = el('button', 'agent-del', '×');
+      del.type = 'button';
+      del.dataset.name = agent.name;
+      del.title = 'Delete ' + agent.name;
+      del.setAttribute('aria-label', 'Delete ' + agent.name);
+      btns.appendChild(del);
+      top.appendChild(btns);
+      item.appendChild(top);
+      item.appendChild(el('div', 'agent-desc', agent.description));
+      const meta = (agent.tools || []).join(', ') + (agent.model ? ' · ' + agent.model : '');
+      item.appendChild(el('div', 'agent-meta mono', meta));
+      box.appendChild(item);
+    }
+  }
+
+  function setCheckedTools(tools) {
+    for (const checkbox of document.querySelectorAll('#agentTools input[type="checkbox"]')) {
+      checkbox.checked = (tools || []).includes(checkbox.value);
+    }
+  }
+
+  function startEdit(name) {
+    const agent = state.agents.find((item) => item.name === name);
+    if (!agent) return;
+    state.editing = agent.name;
+    $('agentName').value = agent.name;
+    $('agentName').disabled = true;
+    $('agentDesc').value = agent.description || '';
+    $('agentInstructions').value = agent.instructions || '';
+    $('agentModel').value = agent.model || '';
+    setCheckedTools(agent.tools);
+    $('agentCreate').textContent = 'Save changes';
+    $('agentCancel').hidden = false;
+    $('agentMsg').textContent = 'Editing sub-agent "' + agent.name + '".';
+    $('agentDesc').focus();
+  }
+
+  function cancelEdit() {
+    state.editing = null;
+    $('agentForm').reset();
+    $('agentName').disabled = false;
+    setCheckedTools(['shell', 'read_file', 'write_file', 'edit_file', 'list_dir']);
+    $('agentCreate').textContent = 'Create sub-agent';
+    $('agentCancel').hidden = true;
+    $('agentMsg').textContent = '';
+  }
+
+  async function loadAgents() {
+    try {
+      const res = await fetch('/api/agents');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      renderAgents(data.subagents);
+    } catch (error) {
+      $('agentsList').textContent = 'Cannot load sub-agents: ' + error.message;
+    }
+  }
+
+  async function createAgent(event) {
+    event.preventDefault();
+    const button = $('agentCreate');
+    const msg = $('agentMsg');
+    const editing = state.editing;
+    const name = editing || $('agentName').value.trim();
+    const description = $('agentDesc').value.trim();
+    const instructions = $('agentInstructions').value.trim();
+    const model = $('agentModel').value.trim();
+    const tools = Array.from(document.querySelectorAll('#agentTools input:checked')).map((box) => box.value);
+    if (!name || !description || !instructions) {
+      msg.textContent = 'Name, description, and instructions are required.';
+      return;
+    }
+    if (tools.length === 0) {
+      msg.textContent = 'Select at least one tool.';
+      return;
+    }
+    button.disabled = true;
+    msg.textContent = 'Saving…';
+    try {
+      const url = editing ? '/api/agents/' + encodeURIComponent(editing) : '/api/agents';
+      const res = await fetch(url, {
+        method: editing ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(editing ? { description, instructions, model, tools } : { name, description, instructions, model, tools }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      cancelEdit();
+      msg.textContent = (editing ? 'Updated sub-agent "' : 'Created sub-agent "') + data.agent.name + '".';
+      await loadAgents();
+    } catch (error) {
+      msg.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function deleteAgent(name) {
+    if (!window.confirm('Delete sub-agent "' + name + '"?')) return;
+    try {
+      const res = await fetch('/api/agents/' + encodeURIComponent(name), { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      $('agentMsg').textContent = 'Deleted sub-agent "' + data.deleted + '".';
+      await loadAgents();
+    } catch (error) {
+      $('agentMsg').textContent = error.message;
+    }
+  }
+
+  async function loadStatus() {
+    try {
+      const res = await fetch('/api/status');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      renderEngine(data);
+      renderSettings(data);
+      renderDoctor(data.doctor);
+      renderStats(data.stats);
+      renderTools(data.tools);
+    } catch (error) {
+      $('engine').textContent = 'Status is not available: ' + error.message;
+    }
+  }
+
+  async function refreshDoctor() {
+    const button = $('refreshDoctor');
+    button.disabled = true;
+    button.textContent = 'Checking…';
+    try {
+      const res = await fetch('/api/doctor');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      renderDoctor(data);
+    } catch (error) {
+      $('doctor').textContent = 'Check failed: ' + error.message;
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Refresh';
+    }
+  }
+
+  function updateBusy() {
+    sendBtn.disabled = state.busy;
+    input.disabled = state.busy;
+    input.placeholder = state.busy ? 'JARVIS is working…' : 'Ask JARVIS to do something on your PC…';
+  }
+
+  async function send() {
+    if (state.busy) return;
+    const text = input.value.trim();
+    if (!text) return;
+
+    state.busy = true;
+    input.value = '';
+    autoGrow();
+    updateBusy();
+    addMessage('user', text);
+
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text }),
+      });
+      let data;
+      try {
+        data = await res.json();
+      } catch {
+        data = { error: 'The server returned an invalid reply (HTTP ' + res.status + ').' };
+      }
+
+      for (const tool of data.tools || []) addTool(tool);
+
+      if (!res.ok) {
+        addError(data.error || ('Request failed (HTTP ' + res.status + ').'));
+      } else if (data.reply) {
+        addMessage('ai', data.reply);
+      } else {
+        addMessage('ai', '(The model returned an empty reply.)');
+      }
+      if (data.stats) renderStats(data.stats);
+      await loadAgents();
+    } catch (error) {
+      addError('Cannot reach the JARVIS server. Is the terminal still open? (' + error.message + ')');
+    } finally {
+      state.busy = false;
+      updateBusy();
+      input.focus();
+    }
+  }
+
+  async function newChat() {
+    if (state.busy) return;
+    showView('workspace');
+    try {
+      await fetch('/api/clear', { method: 'POST' });
+    } catch {
+      // The stream is still cleared locally.
+    }
+    stream.textContent = '';
+    addIntro();
+    renderStats({ messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 });
+    input.focus();
+  }
+
+  function autoGrow() {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+  }
+
+  sendBtn.addEventListener('click', send);
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      send();
+    }
+  });
+  input.addEventListener('input', autoGrow);
+  $('newChat').addEventListener('click', newChat);
+  $('refreshDoctor').addEventListener('click', refreshDoctor);
+  $('settingsForm').addEventListener('submit', submitSettings);
+  $('settingProvider').addEventListener('change', syncModelForProvider);
+  $('agentForm').addEventListener('submit', createAgent);
+  $('agentCancel').addEventListener('click', cancelEdit);
+  $('agentsList').addEventListener('click', (event) => {
+    const edit = event.target.closest('.agent-edit');
+    if (edit) {
+      startEdit(edit.dataset.name);
+      return;
+    }
+    const button = event.target.closest('.agent-del');
+    if (button) deleteAgent(button.dataset.name);
+  });
+  $('sideNav').addEventListener('click', (event) => {
+    const button = event.target.closest('.navbtn[data-view]');
+    if (button) showView(button.dataset.view);
+  });
+  $('examples').addEventListener('click', (event) => {
+    const button = event.target.closest('.example');
+    if (!button || state.busy) return;
+    showView('workspace');
+    input.value = button.textContent.trim();
+    autoGrow();
+    input.focus();
+  });
+
+  showView('dashboard');
+  addIntro();
+  loadStatus();
+  loadAgents();
+})();
