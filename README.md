@@ -7,7 +7,7 @@ It uses a local model through Ollama, or an API model through any OpenAI-compati
 ## What it does
 
 - Runs shell commands, installs packages, uses git, and manages services.
-- Reads, writes, and lists files anywhere your user account can access.
+- Reads, writes, edits, and lists files anywhere your user account can access.
 - Runs tools in a loop: the model asks for a tool, JARVIS runs it, and the model reads the result.
 - Works in one-shot mode, in an interactive chat, or in a local web UI.
 - Creates, updates, saves, and runs sub-agents with their own instructions, tools, and optional model.
@@ -190,7 +190,7 @@ Saved sub-agents are kept in `~/.jarvis/subagents.json` across sessions. Set `JA
 How sub-agents work:
 
 - `run_subagent` starts the sub-agent in a fresh conversation. It does not see the main chat history.
-- The sub-agent gets only the tools selected for it, from `shell`, `read_file`, `write_file`, and `list_dir`.
+- The sub-agent gets only the tools selected for it, from `shell`, `read_file`, `write_file`, `edit_file`, and `list_dir`.
 - A sub-agent cannot create or run other sub-agents. This prevents loops.
 - A sub-agent uses the main model unless you set a model for it.
 - The main agent gets the sub-agent's final reply, the number of steps, and the names of the tools it used.
@@ -215,6 +215,7 @@ Inside the interactive chat:
 | `shell` | Runs a shell command with your user permissions. Returns exit code, stdout, and stderr. Optional `cwd` and `timeout_seconds` arguments. |
 | `read_file` | Reads a text file, optionally from `start_line` to `end_line`. |
 | `write_file` | Creates or overwrites a file and creates parent directories if needed. |
+| `edit_file` | Changes part of an existing text file. Replaces exact `old_text` with `new_text`. Fails if `old_text` is missing or matches more than one place. Set `replace_all` to true to replace every match. Read the file first and copy `old_text` exactly, including spaces and line breaks. Use `write_file` for a new file or a full rewrite. |
 | `list_dir` | Lists files and folders in a directory. |
 | `create_subagent` | Saves a new sub-agent with a name, description, instructions, optional tool list, and optional model. |
 | `update_subagent` | Changes the description, instructions, tools, or model of a saved sub-agent. Only the fields you give change. |
@@ -238,7 +239,7 @@ All tools run without a confirmation prompt. This is a full-access agent.
 npm test
 ```
 
-The tests use a fake model, a temp directory, and real local file and shell tools. They do not need Ollama or an API key. The sub-agent tests use a temp sub-agent file and check the saved file, the tool limits, and the parent and sub-agent model calls. The web UI tests start the local server on a free port and call it with HTTP requests.
+The tests use a fake model, a temp directory, and real local file and shell tools. They do not need Ollama or an API key. The file tool tests cover `edit_file`: a unique match, a missing match, a match that needs `replace_all`, and a binary file. The sub-agent tests use a temp sub-agent file and check the saved file, the tool limits, and the parent and sub-agent model calls. The web UI tests start the local server on a free port and call it with HTTP requests.
 
 ## How it works
 
