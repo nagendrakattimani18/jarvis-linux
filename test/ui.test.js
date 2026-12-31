@@ -83,6 +83,8 @@ test('web UI serves the page on localhost with the chat, composer, and status pa
     assert.match(html, /id="doctor"/);
     assert.match(html, /id="agentsList"/);
     assert.match(html, /id="agentForm"/);
+    assert.match(html, /id="agentCancel"/);
+    assert.match(html, /agent-edit/);
     assert.match(html, /\/api\/agents/);
     assert.match(html, /\/api\/chat/);
     assert.match(html, /\/api\/status/);
@@ -94,7 +96,7 @@ test('GET /api/status returns config, tools, doctor checks, and zero session sta
   await withUi(async ({ ui, fake }) => {
     const { res, data } = await getJson(new URL('/api/status', ui.url));
     assert.equal(res.status, 200);
-    assert.equal(data.version, '0.3.0');
+    assert.equal(data.version, '0.4.0');
     assert.equal(data.config.provider, 'local');
     assert.equal(data.config.model, 'qwen2.5-coder:7b');
     assert.equal(data.config.baseUrl, 'http://127.0.0.1:11434/v1');
@@ -104,6 +106,7 @@ test('GET /api/status returns config, tools, doctor checks, and zero session sta
       'write_file',
       'list_dir',
       'create_subagent',
+      'update_subagent',
       'list_subagents',
       'delete_subagent',
       'run_subagent',
@@ -262,7 +265,7 @@ test('GET /api/doctor reports a failed setup check in the web UI', async () => {
   );
 });
 
-test('web UI agent API creates, lists, and deletes saved sub-agents', async () => {
+test('web UI agent API creates, lists, updates, and deletes saved sub-agents', async () => {
   await withUi(async ({ ui, dir }) => {
     const list = await getJson(new URL('/api/agents', ui.url));
     assert.equal(list.res.status, 200);
@@ -301,6 +304,43 @@ test('web UI agent API creates, lists, and deletes saved sub-agents', async () =
     const after = await getJson(new URL('/api/agents', ui.url));
     assert.equal(after.data.subagents.length, 1);
     assert.equal(after.data.subagents[0].description, 'Reviews code for bugs');
+
+    const patched = await getJson(new URL('/api/agents/code-reviewer', ui.url), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        description: 'Reviews code and tests',
+        instructions: 'Read the files and report bugs and missing tests.',
+        tools: ['read_file'],
+        model: 'gpt-4o-mini',
+      }),
+    });
+    assert.equal(patched.res.status, 200);
+    assert.equal(patched.data.agent.name, 'code-reviewer');
+    assert.equal(patched.data.agent.description, 'Reviews code and tests');
+    assert.equal(patched.data.agent.instructions, 'Read the files and report bugs and missing tests.');
+    assert.deepEqual(patched.data.agent.tools, ['read_file']);
+    assert.equal(patched.data.agent.model, 'gpt-4o-mini');
+
+    const invalidPatch = await getJson(new URL('/api/agents/code-reviewer', ui.url), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tools: [] }),
+    });
+    assert.equal(invalidPatch.res.status, 400);
+    assert.match(invalidPatch.data.error, /at least one tool/);
+
+    const missingPatch = await getJson(new URL('/api/agents/nope', ui.url), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description: 'x' }),
+    });
+    assert.equal(missingPatch.res.status, 404);
+    assert.match(missingPatch.data.error, /not found/);
+
+    const afterPatch = await getJson(new URL('/api/agents', ui.url));
+    assert.equal(afterPatch.data.subagents[0].description, 'Reviews code and tests');
+    assert.equal(afterPatch.data.subagents[0].model, 'gpt-4o-mini');
 
     const removed = await getJson(new URL('/api/agents/code-reviewer', ui.url), { method: 'DELETE' });
     assert.equal(removed.res.status, 200);

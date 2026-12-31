@@ -12,6 +12,7 @@ import {
   executeSubagentTool,
   loadSubagents,
   subagentsPath,
+  updateSubagent,
 } from '../src/subagents.js';
 
 async function withTempDir(fn) {
@@ -128,6 +129,32 @@ test('sub-agent store creates, slugifies, saves, loads, and deletes saved agents
       /model name is too long/,
     );
 
+    const updated = await updateSubagent(config, 'Code Reviewer', {
+      description: 'Reviews code and tests',
+      tools: ['read_file'],
+    });
+    assert.deepEqual(updated, {
+      name: 'code-reviewer',
+      description: 'Reviews code and tests',
+      instructions: 'Read the files and report bugs with line numbers.',
+      tools: ['read_file'],
+      model: 'gpt-4o-mini',
+    });
+    const clearedModel = await updateSubagent(config, 'code-reviewer', {
+      instructions: 'Check tests too.',
+      model: '',
+    });
+    assert.equal(clearedModel.instructions, 'Check tests too.');
+    assert.equal(clearedModel.description, 'Reviews code and tests');
+    assert.deepEqual(clearedModel.tools, ['read_file']);
+    assert.equal(clearedModel.model, '');
+    assert.equal((await loadSubagents(config)).find((agent) => agent.name === 'code-reviewer').model, '');
+
+    await assert.rejects(() => updateSubagent(config, 'code-reviewer', {}), /at least one field/);
+    await assert.rejects(() => updateSubagent(config, 'code-reviewer', { description: '  ' }), /description is required/);
+    await assert.rejects(() => updateSubagent(config, 'code-reviewer', { tools: [] }), /at least one tool/);
+    await assert.rejects(() => updateSubagent(config, 'nope', { description: 'x' }), /not found/);
+
     const removed = await deleteSubagent(config, 'Code Reviewer');
     assert.equal(removed.name, 'code-reviewer');
     assert.deepEqual((await loadSubagents(config)).map((agent) => agent.name), ['researcher']);
@@ -166,6 +193,19 @@ test('sub-agent tools create, list, validate, and delete agents without calling 
     assert.equal(created.agent.name, 'researcher');
     assert.deepEqual(created.agent.tools, BASE_TOOL_NAMES);
     assert.equal(created.agent.model, null);
+
+    const updated = await executeSubagentTool(
+      'update_subagent',
+      { name: 'researcher', description: 'Finds facts in docs', tools: ['read_file'], model: 'fast-model' },
+      ctx,
+    );
+    assert.equal(updated.ok, true);
+    assert.equal(updated.agent.description, 'Finds facts in docs');
+    assert.equal(updated.agent.instructions, 'Report facts with sources.');
+    assert.deepEqual(updated.agent.tools, ['read_file']);
+    assert.equal(updated.agent.model, 'fast-model');
+    const badUpdate = await executeSubagentTool('update_subagent', { name: 'researcher' }, ctx);
+    assert.match(badUpdate.error, /at least one field/);
 
     const listed = await executeSubagentTool('list_subagents', {}, ctx);
     assert.equal(listed.ok, true);
@@ -269,6 +309,7 @@ test('agent can create and run a sub-agent with its own instructions and tool li
       'write_file',
       'list_dir',
       'create_subagent',
+      'update_subagent',
       'list_subagents',
       'delete_subagent',
       'run_subagent',
