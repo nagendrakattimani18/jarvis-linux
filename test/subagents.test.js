@@ -307,6 +307,7 @@ test('agent can create and run a sub-agent with its own instructions and tool li
       'shell',
       'read_file',
       'write_file',
+      'edit_file',
       'list_dir',
       'create_subagent',
       'update_subagent',

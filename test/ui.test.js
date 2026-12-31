@@ -85,6 +85,7 @@ test('web UI serves the page on localhost with the chat, composer, and status pa
     assert.match(html, /id="agentForm"/);
     assert.match(html, /id="agentCancel"/);
     assert.match(html, /agent-edit/);
+    assert.match(html, /value="edit_file"/);
     assert.match(html, /\/api\/agents/);
     assert.match(html, /\/api\/chat/);
     assert.match(html, /\/api\/status/);
@@ -96,7 +97,7 @@ test('GET /api/status returns config, tools, doctor checks, and zero session sta
   await withUi(async ({ ui, fake }) => {
     const { res, data } = await getJson(new URL('/api/status', ui.url));
     assert.equal(res.status, 200);
-    assert.equal(data.version, '0.4.0');
+    assert.equal(data.version, '0.5.0');
     assert.equal(data.config.provider, 'local');
     assert.equal(data.config.model, 'qwen2.5-coder:7b');
     assert.equal(data.config.baseUrl, 'http://127.0.0.1:11434/v1');
@@ -104,6 +105,7 @@ test('GET /api/status returns config, tools, doctor checks, and zero session sta
       'shell',
       'read_file',
       'write_file',
+      'edit_file',
       'list_dir',
       'create_subagent',
       'update_subagent',
