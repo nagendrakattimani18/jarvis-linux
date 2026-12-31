@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const MAX_READ_BYTES = 5_000_000;
+const MAX_EDIT_BYTES = 5_000_000;
 const MAX_LIST_ENTRIES = 500;
 
 export const toolDefinitions = [
@@ -60,6 +61,30 @@ export const toolDefinitions = [
           content: { type: 'string', description: 'Full new text content of the file.' },
         },
         required: ['path', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'edit_file',
+      description:
+        'Change part of an existing text file by exact text match. Replaces old_text with new_text. Read the file first and copy old_text exactly, including spaces and line breaks. Fails if old_text is missing or matches more than one place, unless replace_all is true. Use write_file to create a new file or replace the whole file.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'File path. Relative paths use the working directory.' },
+          old_text: {
+            type: 'string',
+            description: 'Exact existing text to replace, including spaces and line breaks.',
+          },
+          new_text: { type: 'string', description: 'Text to put in place of old_text. Can be empty to delete the old text.' },
+          replace_all: {
+            type: 'boolean',
+            description: 'Replace every match. Defaults to false, which needs exactly one match.',
+          },
+        },
+        required: ['path', 'old_text', 'new_text'],
       },
     },
   },
@@ -241,6 +266,64 @@ async function writeFileTool(args, config) {
   return { ok: true, path: target, bytes: stat.size };
 }
 
+async function editFileTool(args, config) {
+  if (typeof args.old_text !== 'string' || args.old_text === '') {
+    return { error: 'old_text is required and must not be empty.' };
+  }
+  if (typeof args.new_text !== 'string') return { error: 'new_text must be a string.' };
+  if (args.old_text === args.new_text) {
+    return { error: 'old_text and new_text are the same. Nothing to change.' };
+  }
+
+  const target = resolveUserPath(args.path, config);
+  const stat = await fs.stat(target);
+  if (!stat.isFile()) return { error: `Not a file: ${target}` };
+  if (stat.size > MAX_EDIT_BYTES) {
+    return {
+      error: `File is ${stat.size} bytes, above the ${MAX_EDIT_BYTES} byte edit limit. Use shell for very large files.`,
+    };
+  }
+
+  const buffer = await fs.readFile(target);
+  if (buffer.includes(0)) {
+    return { error: `File appears to be binary: ${target}. Use shell for binary files.` };
+  }
+
+  const raw = buffer.toString('utf8');
+  const needle = args.old_text;
+  const first = raw.indexOf(needle);
+  if (first === -1) {
+    return {
+      error: `old_text was not found in ${target}. Read the file and copy the exact text, including spaces and line breaks.`,
+    };
+  }
+
+  let matches = 0;
+  for (let index = first; index !== -1; index = raw.indexOf(needle, index + needle.length)) {
+    matches += 1;
+  }
+  const replaceAll = args.replace_all === true;
+  if (matches > 1 && !replaceAll) {
+    return {
+      error: `old_text matches ${matches} places in ${target}. Add more text around it to make a unique match, or set replace_all to true.`,
+    };
+  }
+
+  const firstLine = raw.slice(0, first).split('\n').length;
+  const next = replaceAll
+    ? raw.split(needle).join(args.new_text)
+    : raw.slice(0, first) + args.new_text + raw.slice(first + needle.length);
+  await fs.writeFile(target, next, 'utf8');
+  const written = await fs.stat(target);
+  return {
+    ok: true,
+    path: target,
+    replacements: replaceAll ? matches : 1,
+    first_line: firstLine,
+    bytes: written.size,
+  };
+}
+
 async function listDirTool(args, config) {
   const target = args.path ? resolveUserPath(args.path, config) : config.cwd;
   const entries = await fs.readdir(target, { withFileTypes: true });
@@ -281,6 +364,7 @@ const handlers = {
   shell: shellTool,
   read_file: readFileTool,
   write_file: writeFileTool,
+  edit_file: editFileTool,
   list_dir: listDirTool,
 };
 
