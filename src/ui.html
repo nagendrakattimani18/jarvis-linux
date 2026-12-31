@@ -73,6 +73,9 @@
   .side .foot { margin-top: auto; display: flex; align-items: center; gap: 9px; font-size: 12px; color: #7d94ae; padding: 10px 10px 0; border-top: 1px solid rgba(56,189,248,.10); }
 
   .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; background: rgba(5,9,17,.35); }
+  #view-workspace { padding: 0; gap: 0; overflow: hidden; }
+  .chat-head .chip { cursor: pointer; }
+  .chat-head .chip:hover { border-color: rgba(56,189,248,.6); color: #d9f4ff; }
   .chat-head {
     padding: 16px 26px; display: flex; align-items: center; gap: 14px;
     border-bottom: 1px solid rgba(56,189,248,.10);
@@ -158,14 +161,26 @@
   .send:disabled { opacity: .45; cursor: default; box-shadow: none; }
   .send svg { width: 20px; height: 20px; stroke: #fff; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-  .panel {
-    width: 300px; flex: 0 0 300px;
-    border-left: 1px solid rgba(56,189,248,.12);
-    background: rgba(7,12,22,.65);
-    padding: 20px 16px;
-    display: flex; flex-direction: column; gap: 14px;
-    overflow-y: auto;
+  .views { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .view {
+    flex: 1; min-height: 0; overflow-y: auto;
+    padding: 22px 26px; display: flex; flex-direction: column; gap: 16px;
   }
+  .view.hidden { display: none; }
+  .view-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .view-head h1 { font-size: 16px; letter-spacing: 2.5px; color: #ecfaff; font-weight: 700; }
+  .view-head p { font-size: 12px; color: #7d94ae; margin-top: 3px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+  .market-tool { padding: 10px 0; }
+  .market-tool + .market-tool { border-top: 1px dashed rgba(56,189,248,.10); }
+  .market-tool .tool-top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .market-tool .tool-name { color: #a5f3fc; font-size: 12.5px; }
+  .market-tool .tool-label { color: #e9faff; font-size: 13px; font-weight: 600; }
+  .market-tool .tool-desc { color: #8aa0ba; font-size: 12px; margin-top: 3px; line-height: 1.45; overflow-wrap: anywhere; }
+  .cfg-row { display: flex; justify-content: space-between; gap: 14px; padding: 8px 0; font-size: 12.5px; }
+  .cfg-row + .cfg-row { border-top: 1px dashed rgba(56,189,248,.10); }
+  .cfg-row span:first-child { color: #7d94ae; flex: 0 0 auto; }
+  .cfg-row span:last-child { color: #dbe9f8; text-align: right; overflow-wrap: anywhere; }
   .card {
     background: rgba(11,19,34,.72);
     border: 1px solid rgba(56,189,248,.14);
@@ -243,11 +258,21 @@
   .agent-desc { font-size: 11.5px; color: #9fb6cf; line-height: 1.4; margin-top: 2px; overflow-wrap: anywhere; }
   .agent-meta { font-size: 10.5px; color: #6b829c; margin-top: 3px; overflow-wrap: anywhere; }
 
-  @media (max-width: 1100px) {
-    .panel { display: none; }
-  }
   @media (max-width: 760px) {
-    .side { display: none; }
+    .main { flex-direction: column; }
+    .side {
+      width: 100%; flex: 0 0 auto; flex-direction: row; align-items: center;
+      padding: 8px 10px; gap: 8px; overflow-x: auto; overflow-y: hidden;
+      border-right: none; border-bottom: 1px solid rgba(56,189,248,.12);
+      scrollbar-width: none;
+    }
+    .side::-webkit-scrollbar { display: none; }
+    .side .side-try, .side .foot { display: none; }
+    .nav { flex-direction: row; gap: 4px; }
+    .navbtn { width: auto; padding: 8px 11px; font-size: 12.5px; white-space: nowrap; }
+    .navbtn svg { width: 16px; height: 16px; flex-basis: 16px; }
+    .view { padding: 14px; }
+    #view-workspace { padding: 0; }
     .chat-head, .stream, .composer { padding-left: 14px; padding-right: 14px; }
     .tool { margin-left: 0; width: 100%; }
   }
@@ -266,18 +291,30 @@
 <div class="main">
 
   <aside class="side">
-    <nav class="nav">
-      <span class="navbtn on">
+    <nav class="nav" id="sideNav" aria-label="Main menu">
+      <button class="navbtn on" type="button" data-view="dashboard" aria-current="page">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+        Dashboard
+      </button>
+      <button class="navbtn" type="button" data-view="agents">
+        <svg viewBox="0 0 24 24"><path d="M12 3v3"/><rect x="5" y="6" width="14" height="12" rx="3"/><circle cx="9.5" cy="12" r="1"/><circle cx="14.5" cy="12" r="1"/><path d="M9 20h6"/></svg>
+        Agents
+      </button>
+      <button class="navbtn" type="button" data-view="workspace">
         <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        Chat
-      </span>
-      <button class="navbtn" id="newChat" type="button">
-        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-        New chat
+        Workspace
+      </button>
+      <button class="navbtn" type="button" data-view="marketplace">
+        <svg viewBox="0 0 24 24"><path d="M5 8h14l1 12H4L5 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>
+        Marketplace
+      </button>
+      <button class="navbtn" type="button" data-view="settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg>
+        Settings
       </button>
     </nav>
 
-    <div>
+    <div class="side-try">
       <h4>TRY THIS</h4>
       <div class="examples" id="examples">
         <button class="example" type="button">Show disk usage and the 10 largest files in my home folder</button>
@@ -290,18 +327,92 @@
     <div class="foot"><span id="footDot" class="green-dot"></span> <span id="footText">JARVIS Linux</span></div>
   </aside>
 
-  <section class="chat">
-    <div class="chat-head">
-      <div class="orb"></div>
-      <div>
-        <h1>JARVIS</h1>
-        <p>Your PC agent · shell, files and folders, full access</p>
+  <div class="views">
+
+    <section class="view" id="view-dashboard">
+      <div class="view-head">
+        <div>
+          <h1>Dashboard</h1>
+          <p>Overview of JARVIS on this PC</p>
+        </div>
       </div>
-      <div class="right">
-        <span class="chip" id="modelChip">model</span>
-        <span class="chip" id="toolsChip">tools</span>
+      <div class="cards">
+        <div class="card">
+          <div class="card-head"><h3>ENGINE</h3></div>
+          <div class="core">
+            <div class="ring"><div class="inner"></div></div>
+            <div class="info" id="engine">
+              <strong>Loading…</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>THIS SESSION</h3></div>
+          <div class="statgrid" id="stats">
+            <div class="stat"><b>0</b><span>TOOL CALLS</span></div>
+            <div class="stat"><b>0.0s</b><span>TOOL TIME</span></div>
+            <div class="stat"><b>0</b><span>TOKENS</span></div>
+            <div class="stat"><b>0</b><span>MESSAGES</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>SETUP CHECK</h3>
+            <button id="refreshDoctor" type="button">Refresh</button>
+          </div>
+          <div id="doctor"><p class="muted">Loading…</p></div>
+        </div>
       </div>
-    </div>
+    </section>
+
+    <section class="view hidden" id="view-agents">
+      <div class="view-head">
+        <div>
+          <h1>Agents</h1>
+          <p>Saved sub-agents with their own instructions, tools, and model</p>
+        </div>
+      </div>
+      <div class="cards">
+        <div class="card">
+          <div class="card-head"><h3>SUB-AGENTS</h3></div>
+          <div id="agentsList"><p class="muted">Loading…</p></div>
+          <form id="agentForm" class="agent-form">
+            <input id="agentName" type="text" maxlength="40" placeholder="Name (e.g. researcher)" required autocomplete="off">
+            <input id="agentDesc" type="text" maxlength="400" placeholder="What it does" required autocomplete="off">
+            <textarea id="agentInstructions" rows="3" maxlength="8000" placeholder="Instructions for this sub-agent" required></textarea>
+            <input id="agentModel" type="text" maxlength="200" placeholder="Model (optional, default: main model)" autocomplete="off">
+            <div class="agent-tools" id="agentTools">
+              <label><input type="checkbox" value="shell" checked> shell</label>
+              <label><input type="checkbox" value="read_file" checked> read_file</label>
+              <label><input type="checkbox" value="write_file" checked> write_file</label>
+              <label><input type="checkbox" value="edit_file" checked> edit_file</label>
+              <label><input type="checkbox" value="list_dir" checked> list_dir</label>
+            </div>
+            <div class="agent-actions">
+              <button class="agent-submit" id="agentCreate" type="submit">Create sub-agent</button>
+              <button class="agent-cancel" id="agentCancel" type="button" hidden>Cancel</button>
+            </div>
+            <p class="agent-msg" id="agentMsg"></p>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section class="view chat hidden" id="view-workspace">
+      <div class="chat-head">
+        <div class="orb"></div>
+        <div>
+          <h1>JARVIS</h1>
+          <p>Your PC agent · shell, files and folders, full access</p>
+        </div>
+        <div class="right">
+          <button class="chip" id="newChat" type="button">New chat</button>
+          <span class="chip" id="modelChip">model</span>
+          <span class="chip" id="toolsChip">tools</span>
+        </div>
+      </div>
 
     <div class="stream" id="stream"></div>
 
@@ -314,65 +425,37 @@
         <svg viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/></svg>
       </button>
     </div>
-  </section>
+    </section>
 
-  <aside class="panel">
-    <div class="card">
-      <div class="card-head"><h3>ENGINE</h3></div>
-      <div class="core">
-        <div class="ring"><div class="inner"></div></div>
-        <div class="info" id="engine">
-          <strong>Loading…</strong>
+    <section class="view hidden" id="view-marketplace">
+      <div class="view-head">
+        <div>
+          <h1>Marketplace</h1>
+          <p>Tools built into JARVIS Linux. They are ready to use on this PC.</p>
         </div>
       </div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><h3>SUB-AGENTS</h3></div>
-      <div id="agentsList"><p class="muted">Loading…</p></div>
-      <form id="agentForm" class="agent-form">
-        <input id="agentName" type="text" maxlength="40" placeholder="Name (e.g. researcher)" required autocomplete="off">
-        <input id="agentDesc" type="text" maxlength="400" placeholder="What it does" required autocomplete="off">
-        <textarea id="agentInstructions" rows="3" maxlength="8000" placeholder="Instructions for this sub-agent" required></textarea>
-        <input id="agentModel" type="text" maxlength="200" placeholder="Model (optional, default: main model)" autocomplete="off">
-        <div class="agent-tools" id="agentTools">
-          <label><input type="checkbox" value="shell" checked> shell</label>
-          <label><input type="checkbox" value="read_file" checked> read_file</label>
-          <label><input type="checkbox" value="write_file" checked> write_file</label>
-          <label><input type="checkbox" value="edit_file" checked> edit_file</label>
-          <label><input type="checkbox" value="list_dir" checked> list_dir</label>
-        </div>
-        <div class="agent-actions">
-          <button class="agent-submit" id="agentCreate" type="submit">Create sub-agent</button>
-          <button class="agent-cancel" id="agentCancel" type="button" hidden>Cancel</button>
-        </div>
-        <p class="agent-msg" id="agentMsg"></p>
-      </form>
-    </div>
-
-    <div class="card">
-      <div class="card-head">
-        <h3>SETUP CHECK</h3>
-        <button id="refreshDoctor" type="button">Refresh</button>
+      <div class="card">
+        <div class="card-head"><h3>BUILT-IN TOOLS</h3></div>
+        <div id="toolsList"><p class="muted">Loading…</p></div>
       </div>
-      <div id="doctor"><p class="muted">Loading…</p></div>
-    </div>
+    </section>
 
-    <div class="card">
-      <div class="card-head"><h3>THIS SESSION</h3></div>
-      <div class="statgrid" id="stats">
-        <div class="stat"><b>0</b><span>TOOL CALLS</span></div>
-        <div class="stat"><b>0.0s</b><span>TOOL TIME</span></div>
-        <div class="stat"><b>0</b><span>TOKENS</span></div>
-        <div class="stat"><b>0</b><span>MESSAGES</span></div>
+    <section class="view hidden" id="view-settings">
+      <div class="view-head">
+        <div>
+          <h1>Settings</h1>
+          <p>Current engine settings. Change them with environment variables or a .env file, then start JARVIS again.</p>
+        </div>
       </div>
-    </div>
+      <div class="cards">
+        <div class="card">
+          <div class="card-head"><h3>ENGINE SETTINGS</h3></div>
+          <div id="settingsConfig"><p class="muted">Loading…</p></div>
+        </div>
+      </div>
+    </section>
 
-    <div class="card">
-      <div class="card-head"><h3>TOOLS</h3></div>
-      <div id="toolsList"><p class="muted">Loading…</p></div>
-    </div>
-  </aside>
+  </div>
 
 </div>
 
@@ -384,7 +467,7 @@
   const stream = $('stream');
   const input = $('input');
   const sendBtn = $('send');
-  const state = { busy: false, agents: [], editing: null };
+  const state = { busy: false, agents: [], editing: null, view: 'dashboard' };
 
   const TOOL_LABELS = {
     shell: 'Shell commands',
@@ -397,6 +480,19 @@
     update_subagent: 'Update sub-agents',
     delete_subagent: 'Delete sub-agents',
     run_subagent: 'Run sub-agents',
+  };
+
+  const TOOL_DESCRIPTIONS = {
+    shell: 'Run shell commands with your user permissions.',
+    read_file: 'Read a text file, in full or by line range.',
+    write_file: 'Create a new file or replace a whole file.',
+    edit_file: 'Change an existing file by an exact old-text and new-text match.',
+    list_dir: 'List the files and folders in a directory.',
+    create_subagent: 'Save a new sub-agent with its own instructions and tools.',
+    list_subagents: 'List the saved sub-agents.',
+    update_subagent: 'Change the instructions, tools, or model of a saved sub-agent.',
+    delete_subagent: 'Delete a saved sub-agent.',
+    run_subagent: 'Run a saved sub-agent on a task in a fresh conversation.',
   };
 
   const INTRO_HTML = 'Ask JARVIS to do real work on this PC. It can run shell commands and read, write, and list files with your user permissions. <b>Every tool call shows the arguments and the result below.</b>';
@@ -611,11 +707,49 @@
     const box = $('toolsList');
     box.textContent = '';
     for (const name of tools) {
-      const row = el('div', 'row');
-      row.appendChild(el('span', 'ic ok', '✓'));
-      row.appendChild(el('span', '', TOOL_LABELS[name] || name));
+      const item = el('div', 'market-tool');
+      const top = el('div', 'tool-top');
+      top.appendChild(el('span', 'tool-name mono', name));
+      top.appendChild(el('span', 'tool-label', TOOL_LABELS[name] || name));
+      item.appendChild(top);
+      item.appendChild(el('div', 'tool-desc', TOOL_DESCRIPTIONS[name] || 'Built-in JARVIS tool.'));
+      box.appendChild(item);
+    }
+  }
+
+  function renderSettings(data) {
+    const box = $('settingsConfig');
+    box.textContent = '';
+    const rows = [
+      ['Provider', providerName(data.config.provider)],
+      ['Model', data.config.model],
+      ['Endpoint', data.config.baseUrl],
+      ['Working folder', data.config.cwd],
+      ['Max steps per message', String(data.config.maxSteps)],
+    ];
+    for (const [label, value] of rows) {
+      const row = el('div', 'cfg-row');
+      row.appendChild(el('span', '', label));
+      row.appendChild(el('span', 'mono', value));
       box.appendChild(row);
     }
+  }
+
+  function showView(name) {
+    const names = ['dashboard', 'agents', 'workspace', 'marketplace', 'settings'];
+    const next = names.includes(name) ? name : 'dashboard';
+    state.view = next;
+    for (const view of names) {
+      const node = $('view-' + view);
+      if (node) node.classList.toggle('hidden', view !== next);
+    }
+    for (const button of document.querySelectorAll('#sideNav .navbtn[data-view]')) {
+      const on = button.dataset.view === next;
+      button.classList.toggle('on', on);
+      if (on) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+    if (next === 'workspace') input.focus();
   }
 
   function renderAgents(subagents) {
@@ -755,6 +889,7 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
       renderEngine(data);
+      renderSettings(data);
       renderDoctor(data.doctor);
       renderStats(data.stats);
       renderTools(data.tools);
@@ -832,6 +967,7 @@
 
   async function newChat() {
     if (state.busy) return;
+    showView('workspace');
     try {
       await fetch('/api/clear', { method: 'POST' });
     } catch {
@@ -869,14 +1005,20 @@
     const button = event.target.closest('.agent-del');
     if (button) deleteAgent(button.dataset.name);
   });
+  $('sideNav').addEventListener('click', (event) => {
+    const button = event.target.closest('.navbtn[data-view]');
+    if (button) showView(button.dataset.view);
+  });
   $('examples').addEventListener('click', (event) => {
     const button = event.target.closest('.example');
     if (!button || state.busy) return;
+    showView('workspace');
     input.value = button.textContent.trim();
     autoGrow();
     input.focus();
   });
 
+  showView('dashboard');
   addIntro();
   loadStatus();
   loadAgents();
