@@ -8,6 +8,7 @@ import {
   deleteSubagent,
   loadSubagents,
   toPublicAgent,
+  updateSubagent,
 } from './subagents.js';
 
 export const DEFAULT_UI_PORT = 4317;
@@ -237,12 +238,18 @@ export async function startUiServer({
       return;
     }
 
-    if (req.method === 'DELETE' && pathname.startsWith('/api/agents/')) {
+    if (pathname.startsWith('/api/agents/') && (req.method === 'DELETE' || req.method === 'PATCH')) {
       let name;
       try {
         name = decodeURIComponent(pathname.slice('/api/agents/'.length));
-        const removed = await deleteSubagent(config, name);
-        sendJson(res, 200, { ok: true, deleted: removed.name });
+        if (req.method === 'DELETE') {
+          const removed = await deleteSubagent(config, name);
+          sendJson(res, 200, { ok: true, deleted: removed.name });
+        } else {
+          const body = await readJson(req);
+          const agent = await updateSubagent(config, name, body);
+          sendJson(res, 200, { ok: true, agent: toPublicAgent(agent) });
+        }
       } catch (error) {
         const status = error instanceof URIError ? 400 : /not found/i.test(error?.message || '') ? 404 : error?.status || 400;
         sendJson(res, status, { error: error?.message || String(error) });
