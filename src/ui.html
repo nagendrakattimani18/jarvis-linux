@@ -339,6 +339,7 @@
           <label><input type="checkbox" value="shell" checked> shell</label>
           <label><input type="checkbox" value="read_file" checked> read_file</label>
           <label><input type="checkbox" value="write_file" checked> write_file</label>
+          <label><input type="checkbox" value="edit_file" checked> edit_file</label>
           <label><input type="checkbox" value="list_dir" checked> list_dir</label>
         </div>
         <div class="agent-actions">
@@ -389,6 +390,7 @@
     shell: 'Shell commands',
     read_file: 'Read files',
     write_file: 'Write files',
+    edit_file: 'Edit files',
     list_dir: 'List folders',
     create_subagent: 'Create sub-agents',
     list_subagents: 'List sub-agents',
@@ -438,6 +440,7 @@
   function formatArgs(tool) {
     const args = tool.arguments || {};
     if (tool.name === 'shell') return String(args.command || '');
+    if (tool.name === 'edit_file') return String(args.path || '');
     if (tool.name === 'create_subagent' || tool.name === 'update_subagent' || tool.name === 'delete_subagent') return String(args.name || '');
     if (tool.name === 'list_subagents') return '';
     if (tool.name === 'run_subagent') {
@@ -471,6 +474,11 @@
 
     if (tool.name === 'write_file') {
       return 'Wrote ' + r.bytes + ' bytes to ' + r.path;
+    }
+
+    if (tool.name === 'edit_file') {
+      const count = r.replacements === 1 ? '1 place' : r.replacements + ' places';
+      return 'Changed ' + count + ' in ' + r.path + ' (line ' + r.first_line + ') · ' + r.bytes + ' bytes';
     }
 
     if (tool.name === 'list_dir') {
@@ -672,7 +680,7 @@
     state.editing = null;
     $('agentForm').reset();
     $('agentName').disabled = false;
-    setCheckedTools(['shell', 'read_file', 'write_file', 'list_dir']);
+    setCheckedTools(['shell', 'read_file', 'write_file', 'edit_file', 'list_dir']);
     $('agentCreate').textContent = 'Create sub-agent';
     $('agentCancel').hidden = true;
     $('agentMsg').textContent = '';
