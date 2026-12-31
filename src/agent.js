@@ -9,7 +9,7 @@ export function buildSystemPrompt(config) {
     `Platform: ${process.platform} (${process.arch})`,
     `Working directory: ${config.cwd}`,
     'Use the provided tools to inspect and change the computer. Do real work, do not just give instructions.',
-    'You can create, list, delete, and run sub-agents with the sub-agent tools. A sub-agent is a saved helper with its own instructions and tool list. Use run_subagent for a focused task when the user asks for a sub-agent, or when it helps to split the work.',
+    'You can create, update, list, delete, and run sub-agents with the sub-agent tools. A sub-agent is a saved helper with its own instructions and tool list. Use update_subagent to change a saved sub-agent. Use run_subagent for a focused task when the user asks for a sub-agent, or when it helps to split the work.',
     'Use shell for system tasks, package installs, git, services, and anything not covered by the file tools.',
     'Shell commands cannot read interactive input. Use non-interactive flags such as -y or --yes.',
     'Read files before you change them. After changes, run a command to verify the result.',

@@ -52,6 +52,38 @@ export const subagentToolDefinitions = [
   {
     type: 'function',
     function: {
+      name: 'update_subagent',
+      description:
+        'Change a saved sub-agent. Give the sub-agent name and only the fields to change: description, instructions, tools, or model. Send an empty model string to use the main agent model again.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Name of the saved sub-agent to change.' },
+          description: {
+            type: 'string',
+            description: 'New one-sentence description. Leave out to keep the current one.',
+          },
+          instructions: {
+            type: 'string',
+            description: 'New system instructions. Leave out to keep the current ones.',
+          },
+          tools: {
+            type: 'array',
+            items: { type: 'string', enum: BASE_TOOL_NAMES },
+            description: 'New tool list. Leave out to keep the current tools.',
+          },
+          model: {
+            type: 'string',
+            description: 'New model name. Leave out to keep the current model. Send an empty string to clear it.',
+          },
+        },
+        required: ['name'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'list_subagents',
       description: 'List the saved sub-agents with their names, descriptions, tools, and models.',
       parameters: {
@@ -230,6 +262,32 @@ export async function createSubagent(config, input) {
   return agent;
 }
 
+export async function updateSubagent(config, rawName, input) {
+  const name = slugifyName(rawName);
+  if (!name) throw new Error('Sub-agent name is required.');
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('Sub-agent changes are missing.');
+  }
+  const has = (key) => Object.prototype.hasOwnProperty.call(input, key) && input[key] !== undefined;
+  if (!['description', 'instructions', 'tools', 'model'].some(has)) {
+    throw new Error('Give at least one field to change: description, instructions, tools, or model.');
+  }
+  const agents = await loadSubagents(config);
+  const index = agents.findIndex((item) => item.name === name);
+  if (index === -1) throw new Error(`Sub-agent "${name}" not found.`);
+  const current = agents[index];
+  const updated = buildAgent({
+    name: current.name,
+    description: has('description') ? input.description : current.description,
+    instructions: has('instructions') ? input.instructions : current.instructions,
+    tools: has('tools') ? input.tools : current.tools,
+    model: has('model') ? (input.model === null ? '' : input.model) : current.model,
+  });
+  agents[index] = updated;
+  await saveSubagents(config, agents);
+  return updated;
+}
+
 export async function deleteSubagent(config, rawName) {
   const name = slugifyName(rawName);
   if (!name) throw new Error('Sub-agent name is required.');
@@ -266,6 +324,15 @@ export async function executeSubagentTool(name, args, { config, fetchImpl, runAg
   if (name === 'create_subagent') {
     try {
       const agent = await createSubagent(config, safeArgs);
+      return { ok: true, agent: toPublicAgent(agent) };
+    } catch (error) {
+      return { error: error?.message || String(error) };
+    }
+  }
+
+  if (name === 'update_subagent') {
+    try {
+      const agent = await updateSubagent(config, safeArgs.name, safeArgs);
       return { ok: true, agent: toPublicAgent(agent) };
     } catch (error) {
       return { error: error?.message || String(error) };
