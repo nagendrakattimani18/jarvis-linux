@@ -125,6 +125,7 @@ Real environment variables take priority over values in `.env`.
 | `JARVIS_COMMAND_TIMEOUT_SECONDS` | `120` | Default shell command timeout. A tool call can set `timeout_seconds` from 1 to 600. |
 | `JARVIS_MAX_OUTPUT_CHARS` | `30000` | Maximum stdout size and maximum stderr size kept from a command. |
 | `JARVIS_MAX_FILE_CHARS` | `200000` | Maximum characters returned by `read_file`. |
+| `JARVIS_CONFIG_FILE` | `~/.jarvis/config.json` | File that stores the provider and model saved in the web UI. A relative path uses the working directory. |
 | `JARVIS_SUBAGENTS_FILE` | `~/.jarvis/subagents.json` | File that stores saved sub-agents. A relative path uses the working directory. |
 
 Command-line options:
@@ -155,7 +156,19 @@ It prints an address such as `http://127.0.0.1:4317/`. Open it in your browser.
 
 - The page uses the same agent, tools, config, and working directory as the terminal chat.
 - Each tool call shows its name, arguments, result, and run time.
-- The sidebar menu has five views: `Dashboard` shows the engine, session stats, and setup check. `Agents` shows the saved sub-agents. `Workspace` is the chat. `Marketplace` lists the built-in tools. `Settings` shows the current engine settings.
+- The sidebar menu has five views: `Dashboard` shows the engine, session stats, and setup check. `Agents` shows the saved sub-agents. `Workspace` is the chat. `Marketplace` lists the built-in tools. `Settings` lets you change the provider and model.
+- Use the `Settings` view to pick the provider (`local` or `api`) and the model name, then press `Save settings`. JARVIS saves the values to the local config file and uses them for the next message. The `Endpoint`, `Working folder`, `Max steps per message`, and `Config file` rows show the values in use.
+- The config file is `~/.jarvis/config.json` by default. Set `JARVIS_CONFIG_FILE` to use another file. The file keeps one model for each provider:
+
+  ```json
+  {
+    "version": 1,
+    "provider": "local",
+    "models": { "local": "qwen2.5-coder:7b", "api": "gpt-4o-mini" }
+  }
+  ```
+
+  Command-line options and real environment variables take priority over saved values. For example, if `JARVIS_PROVIDER` or `JARVIS_LOCAL_MODEL` is set, it overrides the config file. Remove that variable to use the saved value. The API key and endpoint still come from environment variables or `.env` only. Switching to `api` needs `JARVIS_API_KEY`.
 - Use the `Agents` view to create, edit, or delete a sub-agent. It lists each saved sub-agent with its tools and model. Press the pencil button to load a sub-agent into the form and change its description, instructions, tools, or model.
 - `New chat` clears the conversation history and the session stats. Saved sub-agents are kept.
 
@@ -239,7 +252,7 @@ All tools run without a confirmation prompt. This is a full-access agent.
 npm test
 ```
 
-The tests use a fake model, a temp directory, and real local file and shell tools. The file tool tests cover `edit_file`: a unique match, a missing match, a match that needs `replace_all`, and a binary file. They do not need Ollama or an API key. The sub-agent tests use a temp sub-agent file and check the saved file, the tool limits, and the parent and sub-agent model calls. The web UI tests start the local server on a free port and call it with HTTP requests.
+The tests use a fake model, a temp directory, and real local file and shell tools. The file tool tests cover `edit_file`: a unique match, a missing match, a match that needs `replace_all`, and a binary file. They do not need Ollama or an API key. The sub-agent tests use a temp sub-agent file and check the saved file, the tool limits, and the parent and sub-agent model calls. The web UI tests start the local server on a free port and call it with HTTP requests. They also save settings through `POST /api/settings`, check the config file, check the new provider and model on the next chat call, and check that bad input does not change the file.
 
 ## How it works
 
