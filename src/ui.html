@@ -221,12 +221,23 @@
   }
   .agent-submit:hover { background: rgba(34,211,238,.16); }
   .agent-submit:disabled { opacity: .5; cursor: default; }
+  .agent-actions { display: flex; align-items: center; gap: 7px; }
+  .agent-cancel {
+    font-size: 11.5px; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid rgba(148,163,184,.28); color: #9fb6cf;
+  }
+  .agent-cancel:hover { background: rgba(148,163,184,.10); }
+  .agent-cancel[hidden] { display: none; }
+  .agent-form input[type="text"]:disabled { opacity: .6; cursor: default; }
   .agent-msg { font-size: 11px; color: #fcd34d; line-height: 1.4; overflow-wrap: anywhere; }
   .agent-msg:empty { display: none; }
   .agent-item { padding: 8px 0; }
   .agent-item + .agent-item { border-top: 1px dashed rgba(56,189,248,.10); }
   .agent-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .agent-name { font-size: 12.5px; color: #a5f3fc; font-weight: 600; overflow-wrap: anywhere; }
+  .agent-btns { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+  .agent-edit { color: #7d94ae; font-size: 13px; line-height: 1; padding: 2px 4px; border-radius: 5px; }
+  .agent-edit:hover { color: #a5f3fc; background: rgba(34,211,238,.12); }
   .agent-del { color: #7d94ae; font-size: 15px; line-height: 1; padding: 0 4px; border-radius: 5px; }
   .agent-del:hover { color: #fecdd3; background: rgba(251,113,133,.12); }
   .agent-desc { font-size: 11.5px; color: #9fb6cf; line-height: 1.4; margin-top: 2px; overflow-wrap: anywhere; }
@@ -330,7 +341,10 @@
           <label><input type="checkbox" value="write_file" checked> write_file</label>
           <label><input type="checkbox" value="list_dir" checked> list_dir</label>
         </div>
-        <button class="agent-submit" id="agentCreate" type="submit">Create sub-agent</button>
+        <div class="agent-actions">
+          <button class="agent-submit" id="agentCreate" type="submit">Create sub-agent</button>
+          <button class="agent-cancel" id="agentCancel" type="button" hidden>Cancel</button>
+        </div>
         <p class="agent-msg" id="agentMsg"></p>
       </form>
     </div>
@@ -369,7 +383,7 @@
   const stream = $('stream');
   const input = $('input');
   const sendBtn = $('send');
-  const state = { busy: false };
+  const state = { busy: false, agents: [], editing: null };
 
   const TOOL_LABELS = {
     shell: 'Shell commands',
@@ -378,6 +392,7 @@
     list_dir: 'List folders',
     create_subagent: 'Create sub-agents',
     list_subagents: 'List sub-agents',
+    update_subagent: 'Update sub-agents',
     delete_subagent: 'Delete sub-agents',
     run_subagent: 'Run sub-agents',
   };
@@ -423,7 +438,7 @@
   function formatArgs(tool) {
     const args = tool.arguments || {};
     if (tool.name === 'shell') return String(args.command || '');
-    if (tool.name === 'create_subagent' || tool.name === 'delete_subagent') return String(args.name || '');
+    if (tool.name === 'create_subagent' || tool.name === 'update_subagent' || tool.name === 'delete_subagent') return String(args.name || '');
     if (tool.name === 'list_subagents') return '';
     if (tool.name === 'run_subagent') {
       const task = String(args.task || '').replace(/\s+/g, ' ');
@@ -474,6 +489,11 @@
     if (tool.name === 'list_subagents') {
       if (!r.subagents || r.subagents.length === 0) return 'No saved sub-agents.';
       return r.subagents.map((agent) => agent.name + ' - ' + agent.description + ' [' + agent.tools.join(', ') + ']').join('\n');
+    }
+
+    if (tool.name === 'update_subagent') {
+      const agent = r.agent || {};
+      return 'Updated sub-agent "' + agent.name + '" · tools: ' + (agent.tools || []).join(', ') + (agent.model ? ' · model: ' + agent.model : '');
     }
 
     if (tool.name === 'delete_subagent') {
@@ -591,28 +611,71 @@
   }
 
   function renderAgents(subagents) {
+    state.agents = Array.isArray(subagents) ? subagents : [];
     const box = $('agentsList');
     box.textContent = '';
-    if (!Array.isArray(subagents) || subagents.length === 0) {
+    if (state.agents.length === 0) {
       box.appendChild(el('p', 'muted', 'No sub-agents yet. Ask JARVIS to create one, or use the form below.'));
+      if (state.editing) cancelEdit();
       return;
     }
-    for (const agent of subagents) {
+    if (state.editing && !state.agents.some((agent) => agent.name === state.editing)) cancelEdit();
+    for (const agent of state.agents) {
       const item = el('div', 'agent-item');
       const top = el('div', 'agent-top');
       top.appendChild(el('span', 'agent-name mono', agent.name));
+      const btns = el('div', 'agent-btns');
+      const edit = el('button', 'agent-edit', '✎');
+      edit.type = 'button';
+      edit.dataset.name = agent.name;
+      edit.title = 'Edit ' + agent.name;
+      edit.setAttribute('aria-label', 'Edit ' + agent.name);
+      btns.appendChild(edit);
       const del = el('button', 'agent-del', '×');
       del.type = 'button';
       del.dataset.name = agent.name;
       del.title = 'Delete ' + agent.name;
       del.setAttribute('aria-label', 'Delete ' + agent.name);
-      top.appendChild(del);
+      btns.appendChild(del);
+      top.appendChild(btns);
       item.appendChild(top);
       item.appendChild(el('div', 'agent-desc', agent.description));
       const meta = (agent.tools || []).join(', ') + (agent.model ? ' · ' + agent.model : '');
       item.appendChild(el('div', 'agent-meta mono', meta));
       box.appendChild(item);
     }
+  }
+
+  function setCheckedTools(tools) {
+    for (const checkbox of document.querySelectorAll('#agentTools input[type="checkbox"]')) {
+      checkbox.checked = (tools || []).includes(checkbox.value);
+    }
+  }
+
+  function startEdit(name) {
+    const agent = state.agents.find((item) => item.name === name);
+    if (!agent) return;
+    state.editing = agent.name;
+    $('agentName').value = agent.name;
+    $('agentName').disabled = true;
+    $('agentDesc').value = agent.description || '';
+    $('agentInstructions').value = agent.instructions || '';
+    $('agentModel').value = agent.model || '';
+    setCheckedTools(agent.tools);
+    $('agentCreate').textContent = 'Save changes';
+    $('agentCancel').hidden = false;
+    $('agentMsg').textContent = 'Editing sub-agent "' + agent.name + '".';
+    $('agentDesc').focus();
+  }
+
+  function cancelEdit() {
+    state.editing = null;
+    $('agentForm').reset();
+    $('agentName').disabled = false;
+    setCheckedTools(['shell', 'read_file', 'write_file', 'list_dir']);
+    $('agentCreate').textContent = 'Create sub-agent';
+    $('agentCancel').hidden = true;
+    $('agentMsg').textContent = '';
   }
 
   async function loadAgents() {
@@ -630,7 +693,8 @@
     event.preventDefault();
     const button = $('agentCreate');
     const msg = $('agentMsg');
-    const name = $('agentName').value.trim();
+    const editing = state.editing;
+    const name = editing || $('agentName').value.trim();
     const description = $('agentDesc').value.trim();
     const instructions = $('agentInstructions').value.trim();
     const model = $('agentModel').value.trim();
@@ -646,15 +710,16 @@
     button.disabled = true;
     msg.textContent = 'Saving…';
     try {
-      const res = await fetch('/api/agents', {
-        method: 'POST',
+      const url = editing ? '/api/agents/' + encodeURIComponent(editing) : '/api/agents';
+      const res = await fetch(url, {
+        method: editing ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, description, instructions, model, tools }),
+        body: JSON.stringify(editing ? { description, instructions, model, tools } : { name, description, instructions, model, tools }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-      $('agentForm').reset();
-      msg.textContent = 'Created sub-agent "' + data.agent.name + '".';
+      cancelEdit();
+      msg.textContent = (editing ? 'Updated sub-agent "' : 'Created sub-agent "') + data.agent.name + '".';
       await loadAgents();
     } catch (error) {
       msg.textContent = error.message;
@@ -786,7 +851,13 @@
   $('newChat').addEventListener('click', newChat);
   $('refreshDoctor').addEventListener('click', refreshDoctor);
   $('agentForm').addEventListener('submit', createAgent);
+  $('agentCancel').addEventListener('click', cancelEdit);
   $('agentsList').addEventListener('click', (event) => {
+    const edit = event.target.closest('.agent-edit');
+    if (edit) {
+      startEdit(edit.dataset.name);
+      return;
+    }
     const button = event.target.closest('.agent-del');
     if (button) deleteAgent(button.dataset.name);
   });
