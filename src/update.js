@@ -6,12 +6,33 @@ import { fileURLToPath } from 'node:url';
 export const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const REPOSITORY_URL = 'https://github.com/nagendrakattimani18/jarvis-linux.git';
 const GIT_TIMEOUT_MS = 120000;
+const NPM_TIMEOUT_MS = 180000;
 
 export function runGit(args, { cwd = PACKAGE_ROOT, timeoutMs = GIT_TIMEOUT_MS } = {}) {
   return new Promise((resolve) => {
-    execFile('git', args, { cwd, timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    execFile('git', args, { cwd, timeout: timeoutMs, maxBuffer: 1024 * 1024, env }, (error, stdout, stderr) => {
       if (error) {
         const detail = [String(stderr || '').trim(), error.message].filter(Boolean).join('\n');
+        resolve({
+          ok: false,
+          code: typeof error.code === 'number' ? error.code : 1,
+          stdout: String(stdout || ''),
+          stderr: detail,
+        });
+        return;
+      }
+      resolve({ ok: true, code: 0, stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+}
+
+export function runNpm(args, { timeoutMs = NPM_TIMEOUT_MS } = {}) {
+  return new Promise((resolve) => {
+    const env = { ...process.env, npm_config_yes: 'true' };
+    execFile('npm', args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, env }, (error, stdout, stderr) => {
+      if (error) {
+        const detail = [String(stderr || '').trim(), String(stdout || '').trim(), error.message].filter(Boolean).join('\n');
         resolve({
           ok: false,
           code: typeof error.code === 'number' ? error.code : 1,
@@ -34,23 +55,51 @@ function readVersion(rootDir) {
   }
 }
 
-export async function updateJarvis({
-  rootDir = PACKAGE_ROOT,
-  git = runGit,
-  currentVersion = null,
-  timeoutMs = GIT_TIMEOUT_MS,
-} = {}) {
-  if (!fs.existsSync(path.join(rootDir, '.git'))) {
+async function updateWithNpm({ rootDir, npm, currentVersion, timeoutMs }) {
+  const before = readVersion(rootDir);
+  const install = await npm(['install', '-g', REPOSITORY_URL], { timeoutMs });
+  if (!install.ok) {
+    const detail = (install.stderr || install.stdout || 'npm install failed').trim();
     return {
       ok: false,
       updated: false,
       code: 1,
       lines: [
-        `JARVIS is not a git clone: ${rootDir}`,
-        'To install the latest version, run:',
+        `Cannot update JARVIS with npm from ${rootDir}:`,
+        ...detail.split(/\r?\n/).map((line) => `  ${line}`),
+        'Check your network and npm access, then run "jarvis --update" again.',
+        'To install the latest version by hand, run:',
         `  npm install -g ${REPOSITORY_URL}`,
       ],
     };
+  }
+
+  const after = readVersion(rootDir);
+  if (before && after && before === after) {
+    return {
+      ok: true,
+      updated: false,
+      code: 0,
+      lines: [`JARVIS is already up to date (version ${after}).`],
+    };
+  }
+
+  const lines = [`Updated JARVIS with npm${before && after ? ` from version ${before} to ${after}` : after ? ` to version ${after}` : ''}.`];
+  if (currentVersion && after && after !== currentVersion) {
+    lines.push(`Restart JARVIS to use version ${after}.`);
+  }
+  return { ok: true, updated: true, code: 0, lines };
+}
+
+export async function updateJarvis({
+  rootDir = PACKAGE_ROOT,
+  git = runGit,
+  npm = runNpm,
+  currentVersion = null,
+  timeoutMs = GIT_TIMEOUT_MS,
+} = {}) {
+  if (!fs.existsSync(path.join(rootDir, '.git'))) {
+    return updateWithNpm({ rootDir, npm, currentVersion, timeoutMs: Math.max(timeoutMs, NPM_TIMEOUT_MS) });
   }
 
   const run = (args) => git(args, { cwd: rootDir, timeoutMs });
@@ -67,6 +116,8 @@ export async function updateJarvis({
         `Cannot update JARVIS in ${rootDir}:`,
         ...detail.split(/\r?\n/).map((line) => `  ${line}`),
         'Commit or remove local changes, check your network and git access, then run "jarvis --update" again.',
+        'If you installed JARVIS with npm instead of git, run:',
+        `  npm install -g ${REPOSITORY_URL}`,
       ],
     };
   }
