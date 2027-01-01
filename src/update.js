@@ -173,6 +173,5 @@ export async function updateJarvis({
   if (currentVersion && version && version !== currentVersion) {
     lines.push(`Restart JARVIS to use version ${version}.`);
   }
-  lines.push('If you use a global install (npm install -g), run "npm install -g ." in the folder again.');
   return { ok: true, updated: true, code: 0, lines };
 }

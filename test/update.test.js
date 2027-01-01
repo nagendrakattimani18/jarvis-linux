@@ -68,6 +68,7 @@ test('updateJarvis pulls a fast-forward update and reports the new version', asy
     assert.ok(result.lines.some((line) => /from commit abc1234 to def5678/.test(line)));
     assert.ok(result.lines.some((line) => /Version is now 0\.8\.0/.test(line)));
     assert.ok(result.lines.some((line) => /Restart JARVIS to use version 0\.8\.0/.test(line)));
+    assert.ok(result.lines.every((line) => !/npm install/i.test(line)));
   });
 });
 
