@@ -87,18 +87,50 @@ test('updateJarvis reports when JARVIS is already up to date', async () => {
   });
 });
 
-test('updateJarvis gives reinstall steps when JARVIS is not a git clone', async () => {
+test('updateJarvis uses npm install when JARVIS is not a git clone', async () => {
   await withTempDir(async (dir) => {
-    let called = false;
+    await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify({ version: '0.8.0' }));
+    let gitCalled = false;
     const git = async () => {
-      called = true;
+      gitCalled = true;
       return { ok: true, code: 0, stdout: '', stderr: '' };
     };
-    const result = await updateJarvis({ rootDir: dir, git });
+    const npmCalls = [];
+    const npm = async (args) => {
+      npmCalls.push(args);
+      await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify({ version: '0.8.1' }));
+      return { ok: true, code: 0, stdout: 'added 1 package\n', stderr: '' };
+    };
+    const result = await updateJarvis({ rootDir: dir, git, npm, currentVersion: '0.8.0' });
+    assert.equal(result.ok, true);
+    assert.equal(result.updated, true);
+    assert.equal(result.code, 0);
+    assert.equal(gitCalled, false);
+    assert.deepEqual(npmCalls, [['install', '-g', REPOSITORY_URL]]);
+    assert.match(result.lines[0], /Updated JARVIS with npm from version 0\.8\.0 to 0\.8\.1/);
+    assert.ok(result.lines.some((line) => /Restart JARVIS to use version 0\.8\.1/.test(line)));
+  });
+});
+
+test('updateJarvis says already up to date when npm keeps the same version', async () => {
+  await withTempDir(async (dir) => {
+    await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify({ version: '0.8.1' }));
+    const npm = async () => ({ ok: true, code: 0, stdout: '', stderr: '' });
+    const result = await updateJarvis({ rootDir: dir, npm });
+    assert.equal(result.ok, true);
+    assert.equal(result.updated, false);
+    assert.equal(result.code, 0);
+    assert.match(result.lines[0], /already up to date \(version 0\.8\.1\)/);
+  });
+});
+
+test('updateJarvis shows npm errors and the manual install command', async () => {
+  await withTempDir(async (dir) => {
+    const npm = async () => ({ ok: false, code: 1, stdout: '', stderr: 'npm ERR! network request failed' });
+    const result = await updateJarvis({ rootDir: dir, npm });
     assert.equal(result.ok, false);
     assert.equal(result.code, 1);
-    assert.equal(called, false);
-    assert.match(result.lines[0], /not a git clone/);
+    assert.ok(result.lines.some((line) => /npm ERR! network request failed/.test(line)));
     assert.ok(result.lines.some((line) => line.includes(`npm install -g ${REPOSITORY_URL}`)));
   });
 });
@@ -179,7 +211,7 @@ test('jarvis --update calls the updater, prints its lines, and rejects a prompt'
     },
   });
   assert.equal(code, 0);
-  assert.equal(seen.currentVersion, '0.8.0');
+  assert.equal(seen.currentVersion, '0.8.1');
   assert.match(output.text, /JARVIS is already up to date\./);
 
   const errorOutput = capture();

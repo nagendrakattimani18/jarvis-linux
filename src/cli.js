@@ -191,6 +191,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
         rootDir: io.packageRoot,
         currentVersion: VERSION,
         git: io.runGit,
+        npm: io.runNpm,
       });
     } catch (error) {
       warn(`Error: ${error.message}`);
