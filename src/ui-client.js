@@ -13,6 +13,7 @@
     models: { local: 'qwen2.5-coder:7b', api: 'gpt-4o-mini' },
     customProviders: [],
     discoveredProviderModels: [],
+    logIndex: 0,
   };
 
   const TOOL_LABELS = {
@@ -54,43 +55,53 @@
     stream.scrollTop = stream.scrollHeight;
   }
 
+  function logMeta(role, label) {
+    const meta = el('div', 'log-meta');
+    const index = ++state.logIndex;
+    meta.appendChild(el('span', 'log-role', role));
+    meta.appendChild(el('span', 'log-label', label));
+    meta.appendChild(el('span', 'log-index mono', '#' + String(index).padStart(3, '0')));
+    meta.appendChild(el('time', 'log-time mono', new Date().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })));
+    return meta;
+  }
+
   function addIntro() {
     const row = el('div', 'msg ai intro');
-    row.appendChild(el('div', 'av', 'J'));
+    const main = el('div', 'msg-main');
+    main.appendChild(logMeta('SYSTEM', 'SESSION READY'));
     const bubble = el('div', 'bubble');
     bubble.innerHTML = INTRO_HTML;
-    row.appendChild(bubble);
+    main.appendChild(bubble);
+    row.appendChild(el('div', 'av', 'J'));
+    row.appendChild(main);
     stream.appendChild(row);
   }
 
   function addMessage(role, text) {
     const row = el('div', 'msg ' + role);
+    const main = el('div', 'msg-main');
+    const label = role === 'user' ? 'PROMPT SUBMITTED' : 'ASSISTANT RESPONSE';
+    main.appendChild(logMeta(role === 'user' ? 'YOU' : 'JARVIS', label));
+    main.appendChild(el('div', 'bubble', text));
     row.appendChild(el('div', 'av', role === 'user' ? 'YOU' : 'J'));
-    row.appendChild(el('div', 'bubble', text));
+    row.appendChild(main);
     stream.appendChild(row);
     scrollStream();
   }
 
   function addError(text) {
     const row = el('div', 'msg ai');
+    const main = el('div', 'msg-main');
+    main.appendChild(logMeta('JARVIS', 'REQUEST ERROR'));
+    main.appendChild(el('div', 'bubble error', text));
     row.appendChild(el('div', 'av', 'J'));
-    row.appendChild(el('div', 'bubble error', text));
+    row.appendChild(main);
     stream.appendChild(row);
     scrollStream();
-  }
-
-  function formatArgs(tool) {
-    const args = tool.arguments || {};
-    if (tool.name === 'shell') return String(args.command || '');
-    if (tool.name === 'edit_file') return String(args.path || '');
-    if (tool.name === 'create_subagent' || tool.name === 'update_subagent' || tool.name === 'delete_subagent') return String(args.name || '');
-    if (tool.name === 'list_subagents') return '';
-    if (tool.name === 'run_subagent') {
-      const task = String(args.task || '').replace(/\s+/g, ' ');
-      const short = task.length > 60 ? task.slice(0, 57) + '...' : task;
-      return String(args.name || '') + ' · ' + short;
-    }
-    return JSON.stringify(args);
   }
 
   function formatResult(tool) {
@@ -161,8 +172,15 @@
   function addTool(tool) {
     const card = el('div', 'tool');
     const head = el('div', 'tool-head');
+    const title = el('div', 'tool-title');
     head.appendChild(el('span', 'name mono', tool.name));
-    head.appendChild(el('span', 'arg mono', formatArgs(tool)));
+    title.appendChild(el('span', 'tool-kind', 'TOOL EXECUTION'));
+    title.appendChild(el('time', 'tool-time mono', new Date().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })));
+    head.appendChild(title);
 
     const failed = !tool.result || tool.result.error;
     const seconds = tool.duration_ms === null || tool.duration_ms === undefined
@@ -173,7 +191,15 @@
 
     head.appendChild(status);
     card.appendChild(head);
-    card.appendChild(el('div', 'tool-body mono', formatResult(tool)));
+    const sections = el('div', 'tool-sections');
+    const args = el('section', 'tool-section');
+    args.appendChild(el('div', 'tool-section-label', 'INPUT ARGUMENTS'));
+    args.appendChild(el('pre', 'tool-body mono', JSON.stringify(tool.arguments || {}, null, 2)));
+    const result = el('section', 'tool-section');
+    result.appendChild(el('div', 'tool-section-label', failed ? 'ERROR OUTPUT' : 'EXECUTION OUTPUT'));
+    result.appendChild(el('pre', 'tool-body mono', formatResult(tool)));
+    sections.append(args, result);
+    card.appendChild(sections);
     stream.appendChild(card);
     scrollStream();
   }
@@ -878,6 +904,7 @@
       // The stream is still cleared locally.
     }
     stream.textContent = '';
+    state.logIndex = 0;
     addIntro();
     renderStats({ messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 });
     input.focus();

@@ -129,6 +129,8 @@ test('web UI serves the page on localhost with the chat, composer, and status pa
     assert.match(cssRes.headers.get('content-type'), /text\/css/);
     const css = await cssRes.text();
     assert.match(css, /\.settings-form/);
+    assert.match(css, /\.log-meta/);
+    assert.match(css, /\.tool-sections/);
 
     const clientRes = await fetch(new URL('/ui-client.js', ui.url));
     assert.equal(clientRes.status, 200);
@@ -140,6 +142,9 @@ test('web UI serves the page on localhost with the chat, composer, and status pa
     assert.match(client, /\/api\/status/);
     assert.match(client, /\/api\/settings/);
     assert.match(client, /submitSettings/);
+    assert.match(client, /logMeta/);
+    assert.match(client, /INPUT ARGUMENTS/);
+    assert.match(client, /EXECUTION OUTPUT/);
   });
 });
 

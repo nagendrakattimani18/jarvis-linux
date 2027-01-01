@@ -461,3 +461,101 @@
   .examples .example:hover { color: #f1efff; background: linear-gradient(100deg, rgba(139,120,255,.12), rgba(59,215,232,.07), rgba(243,189,104,.04)); }
   ::selection { color: #08111d; background: rgba(112,222,230,.72); }
   * { scrollbar-color: rgba(139,120,255,.38) rgba(9,13,23,.55); }
+
+  .stream {
+    gap: 20px;
+    background:
+      linear-gradient(90deg, transparent 39px, rgba(139,120,255,.12) 40px, transparent 41px) no-repeat 0 0 / 100% 100%,
+      radial-gradient(ellipse at 42% 0%, rgba(139,120,255,.045), transparent 58%);
+  }
+  .msg {
+    align-self: stretch;
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    gap: 12px;
+    max-width: 100%;
+  }
+  .msg.user { align-self: stretch; grid-template-columns: minmax(0, 1fr) 28px; }
+  .msg.user .av { grid-column: 2; grid-row: 1; }
+  .msg.user .msg-main { grid-column: 1; grid-row: 1; justify-self: end; width: min(100%, 900px); }
+  .msg.ai .av { align-self: start; margin-top: 21px; }
+  .msg-main { min-width: 0; width: min(100%, 1020px); }
+  .log-meta {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 18px;
+    margin: 0 0 6px;
+    padding: 0 2px;
+    color: #97a5bd;
+    font: 10px/1.35 "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+    letter-spacing: .045em;
+  }
+  .log-role { color: #bdb5ff; font-weight: 700; }
+  .msg.user .log-role { color: #88e4e9; }
+  .log-label { color: #8290a9; letter-spacing: .11em; }
+  .log-index { margin-left: auto; color: #68758d; }
+  .log-time { color: #9cabc0; font-variant-numeric: tabular-nums; }
+  .msg .bubble {
+    width: 100%;
+    border-radius: 9px;
+    padding: 14px 17px;
+    font-size: 13.5px;
+    line-height: 1.7;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.035), 0 10px 24px rgba(0,0,0,.12);
+  }
+  .msg.user .bubble { border-radius: 9px; }
+  .msg.ai .bubble { border-radius: 9px; }
+  .msg.intro .bubble { border-left: 2px solid rgba(139,120,255,.6); }
+  .msg .bubble.error { border-left: 2px solid #fb7185; }
+  .tool {
+    align-self: stretch;
+    width: calc(100% - 40px);
+    max-width: 1020px;
+    margin-left: 40px;
+    border-radius: 10px;
+  }
+  .tool-head { min-height: 42px; flex-wrap: wrap; }
+  .tool-head .name { font-size: 11px; }
+  .tool-title {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+  .tool-kind, .tool-time { font: 9px/1.3 "JetBrains Mono", "Cascadia Mono", Consolas, monospace; }
+  .tool-kind { color: #8290a9; letter-spacing: .1em; }
+  .tool-time { margin-left: auto; color: #9cabc0; font-variant-numeric: tabular-nums; }
+  .tool-head .ok { font-size: 10px; }
+  .tool-sections { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }
+  .tool-section { min-width: 0; }
+  .tool-section + .tool-section { border-left: 1px solid rgba(139,120,255,.13); }
+  .tool-section-label {
+    padding: 8px 12px 6px;
+    color: #91a0b8;
+    font: 9px/1.4 "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+    letter-spacing: .11em;
+    border-bottom: 1px solid rgba(139,120,255,.1);
+    background: rgba(7,12,23,.23);
+  }
+  .tool-section .tool-body {
+    max-height: 300px;
+    min-height: 42px;
+    padding: 10px 12px;
+    font-size: 11px;
+    line-height: 1.65;
+    overflow: auto;
+  }
+  @media (max-width: 760px) {
+    .stream { padding-left: 13px; padding-right: 13px; background: none; }
+    .msg, .msg.user { grid-template-columns: 24px minmax(0, 1fr); gap: 8px; }
+    .msg.user .av { grid-column: 1; grid-row: 1; }
+    .msg.user .msg-main { grid-column: 2; grid-row: 1; }
+    .msg .av { width: 24px; height: 24px; flex-basis: 24px; font-size: 9px; }
+    .msg.ai .av { margin-top: 21px; }
+    .log-meta { flex-wrap: wrap; gap: 6px; font-size: 9px; }
+    .tool { width: calc(100% - 32px); margin-left: 32px; }
+    .tool-sections { grid-template-columns: 1fr; }
+    .tool-section + .tool-section { border-left: 0; border-top: 1px solid rgba(139,120,255,.13); }
+  }
