@@ -16,6 +16,10 @@ const HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 1_000_000;
 const DOCTOR_TIMEOUT_MS = 5000;
 const HTML_URL = new URL('./ui.html', import.meta.url);
+const UI_ASSETS = new Map([
+  ['/ui.css', { url: new URL('./ui.css', import.meta.url), type: 'text/css; charset=utf-8' }],
+  ['/ui-client.js', { url: new URL('./ui-client.js', import.meta.url), type: 'text/javascript; charset=utf-8' }],
+]);
 
 function httpError(status, message) {
   const error = new Error(message);
@@ -190,6 +194,17 @@ export async function startUiServer({
   const handle = async (req, res) => {
     const url = new URL(req.url || '/', `http://${HOST}`);
     const pathname = url.pathname;
+
+    const asset = req.method === 'GET' ? UI_ASSETS.get(pathname) : null;
+    if (asset) {
+      const body = await fs.readFile(asset.url, 'utf8');
+      res.writeHead(200, {
+        'Content-Type': asset.type,
+        'Cache-Control': 'no-store',
+      });
+      res.end(body);
+      return;
+    }
 
     if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
       const html = await fs.readFile(HTML_URL, 'utf8');
