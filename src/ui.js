@@ -77,6 +77,55 @@ function summarizeDoctor(report) {
   };
 }
 
+async function fetchProviderModels(body, config, fetchImpl) {
+  const provider = body?.provider;
+  const baseUrl = typeof body?.baseUrl === 'string' ? body.baseUrl.trim().replace(/\/+$/, '') : '';
+  const apiKey = typeof body?.apiKey === 'string' && body.apiKey.trim()
+    ? body.apiKey.trim()
+    : provider === config.provider && baseUrl === config.baseUrl
+      ? config.apiKey
+      : '';
+  if (!['local', 'api'].includes(provider)) throw httpError(400, 'Provider must be "local" or "api".');
+  if (!baseUrl || baseUrl.length > 2000) throw httpError(400, 'A valid base URL is required.');
+  try {
+    const parsed = new URL(baseUrl);
+    if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error();
+  } catch {
+    throw httpError(400, 'Base URL must be a valid http:// or https:// URL.');
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  let response;
+  let raw;
+  try {
+    const headers = {};
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    response = await fetchImpl(`${baseUrl}/models`, { headers, signal: controller.signal });
+    raw = await response.text();
+  } catch (error) {
+    const reason = error?.name === 'AbortError' ? 'Connection timed out.' : error?.message || String(error);
+    throw httpError(502, `Could not connect to provider: ${reason}`);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!response.ok) {
+    throw httpError(502, `Provider returned HTTP ${response.status}: ${raw.slice(0, 500)}`);
+  }
+
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw httpError(502, 'Provider returned invalid JSON.');
+  }
+  if (!Array.isArray(data?.data)) throw httpError(502, 'Provider response did not include a model list.');
+  const models = data.data
+    .map((item) => item && typeof item.id === 'string' ? item.id : '')
+    .filter(Boolean);
+  return { models };
+}
+
 export async function startUiServer({
   config,
   env = process.env,
@@ -111,8 +160,13 @@ export async function startUiServer({
         model: config.model,
         models: { ...(config.models || {}) },
         baseUrl: config.baseUrl,
+        apiKeyConfigured: Boolean(config.apiKey),
         cwd: config.cwd,
         maxSteps: config.maxSteps,
+        requestTimeoutMs: config.requestTimeoutMs,
+        commandTimeoutSeconds: config.commandTimeoutSeconds,
+        maxOutputChars: config.maxOutputChars,
+        maxFileChars: config.maxFileChars,
         settingsFile: config.settingsFile,
       },
       tools: toolDefinitionsFor().map((tool) => tool.function.name),
@@ -236,6 +290,17 @@ export async function startUiServer({
         });
       } catch (error) {
         sendJson(res, error.status || 400, { error: error?.message || String(error) });
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && (pathname === '/api/providers/test' || pathname === '/api/providers/models')) {
+      try {
+        const body = await readJson(req);
+        const result = await fetchProviderModels(body, config, fetchImpl);
+        sendJson(res, 200, { ok: true, ...result });
+      } catch (error) {
+        sendJson(res, error.status || 502, { error: error?.message || String(error) });
       }
       return;
     }

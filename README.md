@@ -172,7 +172,7 @@ It prints an address such as `http://127.0.0.1:4317/`. Open it in your browser.
 - The page uses the same agent, tools, config, and working directory as the terminal chat.
 - Each tool call shows its name, arguments, result, and run time.
 - The sidebar menu has five views: `Dashboard` shows the engine, session stats, and setup check. `Agents` shows the saved sub-agents. `Workspace` is the chat. `Marketplace` lists the built-in tools. `Settings` lets you change the provider and model.
-- Use the `Settings` view to pick the provider (`local` or `api`) and the model name, then press `Save settings`. JARVIS saves the values to the local config file and uses them for the next message. The `Endpoint`, `Working folder`, `Max steps per message`, and `Config file` rows show the values in use.
+- Use the `Settings` view to add or switch a provider. Choose a preset (`Ollama`, a local OpenAI-compatible server, `OpenAI`, `OpenRouter`, or a custom provider), then set the model, base URL, API key, working folder, and runtime limits. Use `Test connection` to check the endpoint or `Fetch models` to populate the model picker. Press `Save settings` to keep the provider configuration locally. Environment variables remain higher priority than saved values. The endpoint, working folder, and limits remain editable in Settings.
 - The config file is `~/.jarvis/config.json` by default. Set `JARVIS_CONFIG_FILE` to use another file. The file keeps one model for each provider:
 
   ```json
@@ -183,7 +183,7 @@ It prints an address such as `http://127.0.0.1:4317/`. Open it in your browser.
   }
   ```
 
-  Command-line options and real environment variables take priority over saved values. For example, if `JARVIS_PROVIDER` or `JARVIS_LOCAL_MODEL` is set, it overrides the config file. Remove that variable to use the saved value. The API key and endpoint still come from environment variables or `.env` only. Switching to `api` needs `JARVIS_API_KEY`.
+  Command-line options and real environment variables take priority over saved values. For example, if `JARVIS_PROVIDER` or `JARVIS_LOCAL_MODEL` is set, it overrides the config file. Remove that variable to use the saved value. Provider endpoints and API keys can be saved through Settings; environment variables still override saved values. Config files are written with owner-only permissions. You can also keep credentials in `.env` or environment variables.
 - Use the `Agents` view to create, edit, or delete a sub-agent. It lists each saved sub-agent with its tools and model. Press the pencil button to load a sub-agent into the form and change its description, instructions, tools, or model.
 - `New chat` clears the conversation history and the session stats. Saved sub-agents are kept.
 
@@ -259,7 +259,7 @@ All tools run without a confirmation prompt. This is a full-access agent.
 - Shell commands cannot read from the terminal input. Use non-interactive flags such as `-y`, `--yes`, and `-n`. A command that asks for a password, such as `sudo`, can fail or time out.
 - The model can make mistakes. Check important changes before you rely on them.
 - In API mode, your messages and tool results go to the API provider. In local mode, they stay on your PC unless a command you run uses the network.
-- Keep API keys in `.env` or environment variables only.
+- Saved API keys are stored in the local config file with owner-only permissions; use `.env` or environment variables instead if you prefer not to persist credentials there.
 
 ## Test
 

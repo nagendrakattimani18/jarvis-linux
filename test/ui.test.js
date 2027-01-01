@@ -97,6 +97,19 @@ test('web UI serves the page on localhost with the chat, composer, and status pa
     assert.match(html, /id="settingsForm"/);
     assert.match(html, /id="settingProvider"/);
     assert.match(html, /id="settingModel"/);
+    assert.match(html, /id="settingPreset"/);
+    assert.match(html, /id="settingBaseUrl"/);
+    assert.match(html, /id="settingApiKey"/);
+    assert.match(html, /id="removeApiKey"/);
+    assert.match(html, /id="settingCwd"/);
+    assert.match(html, /id="testProvider"/);
+    assert.match(html, /id="fetchModels"/);
+    assert.match(html, /id="availableModels"/);
+    assert.match(html, /id="settingMaxSteps"/);
+    assert.match(html, /id="settingRequestTimeout"/);
+    assert.match(html, /id="settingCommandTimeout"/);
+    assert.match(html, /id="settingMaxOutput"/);
+    assert.match(html, /id="settingMaxFile"/);
     assert.match(html, /id="settingSave"/);
     assert.match(html, /value="local"/);
     assert.match(html, /value="api"/);
@@ -228,6 +241,102 @@ test('POST /api/settings saves provider and model, uses them for chat, and keeps
       setup: () => makeModelFetch({ models: ['qwen2.5-coder:7b', 'gpt-4o-test'], replies }),
     },
   );
+});
+
+test('POST /api/settings saves provider endpoints and runtime limits', async () => {
+  await withUi(async ({ ui, dir }) => {
+    await fs.mkdir(path.join(dir, 'workspace'));
+    const saved = await getJson(new URL('/api/settings', ui.url), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'local',
+        model: 'llama3.2:3b',
+        baseUrl: 'http://127.0.0.1:8080/v1',
+        cwd: path.join(dir, 'workspace'),
+        maxSteps: 25,
+        requestTimeoutMs: 60000,
+        commandTimeoutSeconds: 30,
+        maxOutputChars: 40000,
+        maxFileChars: 300000,
+      }),
+    });
+    assert.equal(saved.res.status, 200);
+    const file = JSON.parse(await fs.readFile(path.join(dir, 'config.json'), 'utf8'));
+    assert.equal(file.baseUrls.local, 'http://127.0.0.1:8080/v1');
+    assert.equal(file.cwd, path.join(dir, 'workspace'));
+    assert.deepEqual(file.limits, {
+      maxSteps: 25,
+      requestTimeoutMs: 60000,
+      commandTimeoutSeconds: 30,
+      maxOutputChars: 40000,
+      maxFileChars: 300000,
+    });
+    const status = await getJson(new URL('/api/status', ui.url));
+    assert.equal(status.data.config.baseUrl, 'http://127.0.0.1:8080/v1');
+    assert.equal(status.data.config.cwd, path.join(dir, 'workspace'));
+    assert.equal(status.data.config.maxSteps, 25);
+    assert.equal(status.data.config.requestTimeoutMs, 60000);
+    const restarted = loadConfig({
+      env: { JARVIS_CONFIG_FILE: path.join(dir, 'config.json') },
+      cwd: dir,
+    });
+    assert.equal(restarted.cwd, path.join(dir, 'workspace'));
+  });
+});
+
+test('saved provider keys can be removed and config files are owner-only', async () => {
+  await withUi(async ({ ui, dir }) => {
+    const post = (body) => getJson(new URL('/api/settings', ui.url), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const saved = await post({ provider: 'local', model: 'qwen2.5-coder:7b', apiKey: 'local-secret' });
+    assert.equal(saved.res.status, 200);
+    const configPath = path.join(dir, 'config.json');
+    assert.equal((await fs.stat(configPath)).mode & 0o777, 0o600);
+    const cleared = await post({
+      provider: 'local',
+      model: 'qwen2.5-coder:7b',
+      removeApiKey: true,
+    });
+    assert.equal(cleared.res.status, 200);
+    const file = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    assert.deepEqual(file.apiKeys, {});
+  });
+});
+
+test('provider connection and model discovery use the entered endpoint and key', async () => {
+  await withUi(async ({ ui, fake }) => {
+    const request = (path) => getJson(new URL(path, ui.url), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'api',
+        baseUrl: 'https://models.example.test/v1/',
+        apiKey: 'temporary-key',
+      }),
+    });
+
+    const tested = await request('/api/providers/test');
+    assert.equal(tested.res.status, 200);
+    assert.deepEqual(tested.data.models, ['qwen2.5-coder:7b']);
+    const listed = await request('/api/providers/models');
+    assert.equal(listed.res.status, 200);
+    assert.deepEqual(listed.data.models, ['qwen2.5-coder:7b']);
+    const modelCalls = fake.calls.filter((call) => call.url === 'https://models.example.test/v1/models');
+    assert.equal(modelCalls.length, 2);
+    assert.equal(modelCalls[0].options.headers.Authorization, 'Bearer temporary-key');
+
+    const invalid = await getJson(new URL('/api/providers/test', ui.url), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'api', baseUrl: 'file:///etc/passwd' }),
+    });
+    assert.equal(invalid.res.status, 400);
+    assert.match(invalid.data.error, /http:\/\/ or https:\/\//);
+  });
 });
 
 test('POST /api/settings rejects bad input and leaves the saved file unchanged', async () => {

@@ -182,10 +182,53 @@
             <label class="field-label" for="settingProvider">PROVIDER</label>
             <select id="settingProvider" name="provider">
               <option value="local">Local model (Ollama or local server)</option>
-              <option value="api">API model (OpenAI-compatible)</option>
+              <option value="api">API provider (OpenAI-compatible)</option>
+            </select>
+            <label class="field-label" for="settingPreset">PROVIDER PRESET</label>
+            <select id="settingPreset" name="preset">
+              <option value="ollama">Ollama</option>
+              <option value="local">Local OpenAI-compatible server</option>
+              <option value="openai">OpenAI</option>
+              <option value="openrouter">OpenRouter</option>
+              <option value="custom">Custom provider</option>
             </select>
             <label class="field-label" for="settingModel">MODEL</label>
             <input id="settingModel" name="model" type="text" maxlength="200" placeholder="Model name" required autocomplete="off">
+            <label class="field-label" for="settingBaseUrl">BASE URL</label>
+            <input id="settingBaseUrl" name="baseUrl" type="text" maxlength="2000" placeholder="https://api.openai.com/v1" required autocomplete="off">
+            <label class="field-label" for="settingCwd">WORKING FOLDER</label>
+            <input id="settingCwd" name="cwd" type="text" maxlength="2000" placeholder="/path/to/working/folder" required autocomplete="off">
+            <label class="field-label" for="settingApiKey">API KEY</label>
+            <input id="settingApiKey" name="apiKey" type="password" maxlength="4096" placeholder="Leave blank to keep the saved key" autocomplete="off">
+            <label class="setting-check"><input id="removeApiKey" name="removeApiKey" type="checkbox"> Remove saved API key for this provider</label>
+            <div class="agent-actions provider-actions">
+              <button class="agent-cancel" id="testProvider" type="button">Test connection</button>
+              <button class="agent-cancel" id="fetchModels" type="button">Fetch models</button>
+            </div>
+            <label class="field-label" for="availableModels">AVAILABLE MODELS</label>
+            <select id="availableModels" name="availableModels" aria-label="Fetched models" disabled>
+              <option value="">Fetch models to see available models</option>
+            </select>
+            <div class="settings-advanced">
+              <h4>ADVANCED LIMITS</h4>
+              <div class="settings-grid">
+                <label for="settingMaxSteps">Max steps
+                  <input id="settingMaxSteps" name="maxSteps" type="number" min="1" max="50" required>
+                </label>
+                <label for="settingRequestTimeout">Request timeout (ms)
+                  <input id="settingRequestTimeout" name="requestTimeoutMs" type="number" min="1000" max="3600000" required>
+                </label>
+                <label for="settingCommandTimeout">Command timeout (seconds)
+                  <input id="settingCommandTimeout" name="commandTimeoutSeconds" type="number" min="1" max="600" required>
+                </label>
+                <label for="settingMaxOutput">Max output chars
+                  <input id="settingMaxOutput" name="maxOutputChars" type="number" min="1000" max="1000000" required>
+                </label>
+                <label for="settingMaxFile">Max file chars
+                  <input id="settingMaxFile" name="maxFileChars" type="number" min="1000" max="5000000" required>
+                </label>
+              </div>
+            </div>
             <div class="agent-actions">
               <button class="agent-submit" id="settingSave" type="submit">Save settings</button>
             </div>

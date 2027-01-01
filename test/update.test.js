@@ -150,7 +150,7 @@ test('updateJarvis shows git pull errors with a fix hint', async () => {
   });
 });
 
-test('jarvis --update pulls new commits from a real git remote', async () => {
+test('jarvis --update pulls new commits from a real non-bare git remote', async () => {
   await withTempDir(async (dir) => {
     const env = {
       ...process.env,
@@ -161,26 +161,17 @@ test('jarvis --update pulls new commits from a real git remote', async () => {
     };
     const git = (args, cwd) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
 
-    const remote = path.join(dir, 'remote.git');
+    const remote = path.join(dir, 'remote');
     const work = path.join(dir, 'work');
-    const other = path.join(dir, 'other');
     await fs.mkdir(remote);
-    await fs.mkdir(work);
-    git(['init', '--quiet', '--bare'], remote);
-    git(['init', '--quiet'], work);
-    await fs.writeFile(path.join(work, 'package.json'), `${JSON.stringify({ name: 'jarvis-linux', version: '0.7.0' }, null, 2)}\n`);
-    git(['add', '.'], work);
-    git(['commit', '-m', 'Version 0.7.0'], work);
-    const branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], work);
-    git(['remote', 'add', 'origin', remote], work);
-    git(['push', '-u', 'origin', branch], work);
-    git(['symbolic-ref', 'HEAD', `refs/heads/${branch}`], remote);
-
-    git(['clone', '--quiet', remote, other], dir);
-    await fs.writeFile(path.join(other, 'package.json'), `${JSON.stringify({ name: 'jarvis-linux', version: '0.8.0' }, null, 2)}\n`);
-    git(['add', '.'], other);
-    git(['commit', '-m', 'Version 0.8.0'], other);
-    git(['push', 'origin', branch], other);
+    git(['init', '--quiet'], remote);
+    await fs.writeFile(path.join(remote, 'package.json'), `${JSON.stringify({ name: 'jarvis-linux', version: '0.7.0' }, null, 2)}\n`);
+    git(['add', '.'], remote);
+    git(['commit', '-m', 'Version 0.7.0'], remote);
+    git(['clone', '--quiet', remote, work], dir);
+    await fs.writeFile(path.join(remote, 'package.json'), `${JSON.stringify({ name: 'jarvis-linux', version: '0.8.0' }, null, 2)}\n`);
+    git(['add', '.'], remote);
+    git(['commit', '-m', 'Version 0.8.0'], remote);
 
     const result = await updateJarvis({ rootDir: work, currentVersion: '0.7.0' });
     assert.equal(result.ok, true);

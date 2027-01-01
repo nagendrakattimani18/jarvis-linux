@@ -5,7 +5,13 @@
   const stream = $('stream');
   const input = $('input');
   const sendBtn = $('send');
-  const state = { busy: false, agents: [], editing: null, view: 'dashboard', models: { local: 'qwen2.5-coder:7b', api: 'gpt-4o-mini' } };
+  const state = {
+    busy: false,
+    agents: [],
+    editing: null,
+    view: 'dashboard',
+    models: { local: 'qwen2.5-coder:7b', api: 'gpt-4o-mini' },
+  };
 
   const TOOL_LABELS = {
     shell: 'Shell commands',
@@ -264,6 +270,31 @@
     };
     $('settingProvider').value = cfg.provider === 'api' ? 'api' : 'local';
     $('settingModel').value = cfg.model || '';
+    $('settingBaseUrl').value = cfg.baseUrl || (cfg.provider === 'api'
+      ? 'https://api.openai.com/v1'
+      : 'http://127.0.0.1:11434/v1');
+    $('settingCwd').value = cfg.cwd || '';
+    $('settingApiKey').value = '';
+    $('settingApiKey').placeholder = cfg.apiKeyConfigured
+      ? 'Saved key configured'
+      : (cfg.provider === 'api' ? 'API key required' : 'Optional API key');
+    $('settingMaxSteps').value = String(cfg.maxSteps ?? 20);
+    $('settingRequestTimeout').value = String(cfg.requestTimeoutMs ?? 300000);
+    $('settingCommandTimeout').value = String(cfg.commandTimeoutSeconds ?? 120);
+    $('settingMaxOutput').value = String(cfg.maxOutputChars ?? 30000);
+    $('settingMaxFile').value = String(cfg.maxFileChars ?? 200000);
+    $('availableModels').textContent = '';
+    $('availableModels').appendChild(el('option', '', 'Fetch models to see available models'));
+    $('availableModels').disabled = true;
+
+    const preset = cfg.provider === 'api'
+      ? (cfg.baseUrl === 'https://openrouter.ai/api/v1'
+        ? 'openrouter'
+        : cfg.baseUrl === 'https://api.openai.com/v1'
+          ? 'openai'
+          : 'custom')
+      : (cfg.baseUrl === 'http://127.0.0.1:11434/v1' ? 'ollama' : 'local');
+    $('settingPreset').value = preset;
     const box = $('settingsConfig');
     box.textContent = '';
     const rows = [
@@ -283,8 +314,37 @@
   function syncModelForProvider() {
     const provider = $('settingProvider').value === 'api' ? 'api' : 'local';
     $('settingModel').value = state.models[provider] || '';
+    if (provider === 'local') {
+      $('settingPreset').value = 'ollama';
+      $('settingBaseUrl').value = 'http://127.0.0.1:11434/v1';
+      $('settingApiKey').placeholder = 'Optional API key';
+    } else {
+      $('settingPreset').value = 'openai';
+      $('settingBaseUrl').value = 'https://api.openai.com/v1';
+      $('settingApiKey').placeholder = 'API key required';
+    }
     $('settingsMsg').textContent = '';
     $('settingsMsg').className = 'agent-msg';
+  }
+
+  function applyProviderPreset() {
+    const preset = $('settingPreset').value;
+    const presets = {
+      ollama: { provider: 'local', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5-coder:7b' },
+      local: { provider: 'local', baseUrl: '', model: 'llama3.2:3b' },
+      openai: { provider: 'api', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+      openrouter: { provider: 'api', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
+      custom: { provider: 'api', baseUrl: '', model: '' },
+    };
+    const selected = presets[preset];
+    if (!selected) return;
+    $('settingProvider').value = selected.provider;
+    if (selected.baseUrl) $('settingBaseUrl').value = selected.baseUrl;
+    if (selected.model) $('settingModel').value = selected.model;
+    $('settingApiKey').placeholder = selected.provider === 'api'
+      ? 'API key required'
+      : 'Optional API key';
+    $('settingsMsg').textContent = '';
   }
 
   async function submitSettings(event) {
@@ -293,9 +353,16 @@
     const msg = $('settingsMsg');
     const provider = $('settingProvider').value;
     const model = $('settingModel').value.trim();
+    const baseUrl = $('settingBaseUrl').value.trim();
+    const apiKey = $('settingApiKey').value.trim();
     if (!model) {
       msg.className = 'agent-msg';
       msg.textContent = 'Model is required.';
+      return;
+    }
+    if (!baseUrl) {
+      msg.className = 'agent-msg';
+      msg.textContent = 'Base URL is required.';
       return;
     }
     button.disabled = true;
@@ -305,13 +372,79 @@
       const res = await fetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider, model }),
+        body: JSON.stringify({
+          provider,
+          model,
+          baseUrl,
+          apiKey,
+          removeApiKey: $('removeApiKey').checked,
+          cwd: $('settingCwd').value.trim(),
+          maxSteps: Number($('settingMaxSteps').value),
+          requestTimeoutMs: Number($('settingRequestTimeout').value),
+          commandTimeoutSeconds: Number($('settingCommandTimeout').value),
+          maxOutputChars: Number($('settingMaxOutput').value),
+          maxFileChars: Number($('settingMaxFile').value),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
       await loadStatus();
+      $('removeApiKey').checked = false;
       msg.className = 'agent-msg ok';
       msg.textContent = 'Saved. New messages use ' + providerName(data.settings.provider) + ' · ' + data.settings.model + '.';
+    } catch (error) {
+      msg.className = 'agent-msg';
+      msg.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function checkProvider(fetchList) {
+    const button = fetchList ? $('fetchModels') : $('testProvider');
+    const msg = $('settingsMsg');
+    const provider = $('settingProvider').value;
+    const baseUrl = $('settingBaseUrl').value.trim();
+    const apiKey = $('settingApiKey').value.trim();
+    if (!baseUrl) {
+      msg.className = 'agent-msg';
+      msg.textContent = 'Base URL is required.';
+      return;
+    }
+    button.disabled = true;
+    msg.className = 'agent-msg';
+    msg.textContent = fetchList ? 'Fetching models…' : 'Testing connection…';
+    try {
+      const res = await fetch(fetchList ? '/api/providers/models' : '/api/providers/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, baseUrl, apiKey }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      if (fetchList) {
+        const select = $('availableModels');
+        select.textContent = '';
+        if (data.models.length === 0) {
+          select.appendChild(el('option', '', 'No models returned by provider'));
+          select.disabled = true;
+        } else {
+          select.appendChild(el('option', '', 'Choose a model'));
+          for (const model of data.models) {
+            const option = el('option', '', model);
+            option.value = model;
+            select.appendChild(option);
+          }
+          select.disabled = false;
+        }
+        msg.className = 'agent-msg ok';
+        msg.textContent = data.models.length
+          ? 'Fetched ' + data.models.length + ' model' + (data.models.length === 1 ? '' : 's') + '.'
+          : 'Connected, but the provider returned no models.';
+      } else {
+        msg.className = 'agent-msg ok';
+        msg.textContent = 'Connection successful. ' + data.models.length + ' model' + (data.models.length === 1 ? '' : 's') + ' available.';
+      }
     } catch (error) {
       msg.className = 'agent-msg';
       msg.textContent = error.message;
@@ -581,6 +714,12 @@
   $('refreshDoctor').addEventListener('click', refreshDoctor);
   $('settingsForm').addEventListener('submit', submitSettings);
   $('settingProvider').addEventListener('change', syncModelForProvider);
+  $('settingPreset').addEventListener('change', applyProviderPreset);
+  $('testProvider').addEventListener('click', () => checkProvider(false));
+  $('fetchModels').addEventListener('click', () => checkProvider(true));
+  $('availableModels').addEventListener('change', () => {
+    if ($('availableModels').value) $('settingModel').value = $('availableModels').value;
+  });
   $('agentForm').addEventListener('submit', createAgent);
   $('agentCancel').addEventListener('click', cancelEdit);
   $('agentsList').addEventListener('click', (event) => {
