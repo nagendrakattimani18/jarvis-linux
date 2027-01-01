@@ -11,7 +11,7 @@ It uses a local model through Ollama, or an API model through any OpenAI-compati
 - Runs tools in a loop: the model asks for a tool, JARVIS runs it, and the model reads the result.
 - Works in one-shot mode, in an interactive chat, or in a local web UI.
 - Creates, updates, saves, and runs sub-agents with their own instructions, tools, and optional model.
-- Pulls new updates from GitHub with `jarvis --update` when you run it from a git clone.
+- Pulls new updates from GitHub with `jarvis --update`, from a git clone or a global npm install.
 
 ## Requirements
 
@@ -46,8 +46,8 @@ jarvis --update
 
 JARVIS runs `git pull --ff-only` in its own folder. It shows the new commit and version when it updates, or says that it is already up to date.
 A fast-forward pull fails if you have local commits or changes that conflict. Commit or remove those changes, then run `jarvis --update` again.
-If you use a global install, run `npm install -g .` in your clone again after the update.
-If JARVIS is not a git clone, the command prints the `npm install -g` command with the GitHub address to install the latest version.
+If you use a global install, `jarvis --update` runs `npm install -g` with the GitHub address to install the latest version.
+After an update, restart JARVIS to use the new version.
 
 ## Check your setup
 
@@ -267,7 +267,7 @@ All tools run without a confirmation prompt. This is a full-access agent.
 npm test
 ```
 
-The tests use a fake model, a temp directory, and real local file and shell tools. The file tool tests cover `edit_file`: a unique match, a missing match, a match that needs `replace_all`, and a binary file. They do not need Ollama or an API key. The sub-agent tests use a temp sub-agent file and check the saved file, the tool limits, and the parent and sub-agent model calls. The web UI tests start the local server on a free port and call it with HTTP requests. They also save settings through `POST /api/settings`, check the config file, check the new provider and model on the next chat call, and check that bad input does not change the file. The update tests use a temporary git repository with a real local remote, a fake git command, and an install without a `.git` folder.
+The tests use a fake model, a temp directory, and real local file and shell tools. The file tool tests cover `edit_file`: a unique match, a missing match, a match that needs `replace_all`, and a binary file. They do not need Ollama or an API key. The sub-agent tests use a temp sub-agent file and check the saved file, the tool limits, and the parent and sub-agent model calls. The web UI tests start the local server on a free port and call it with HTTP requests. They also save settings through `POST /api/settings`, check the config file, check the new provider and model on the next chat call, and check that bad input does not change the file. The update tests use a temporary git repository with a real local remote, a fake git command, and a fake npm command for installs without a `.git` folder.
 
 ## How it works
 
