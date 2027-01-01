@@ -126,7 +126,7 @@ test('GET /api/status returns config, tools, doctor checks, and zero session sta
   await withUi(async ({ ui, fake }) => {
     const { res, data } = await getJson(new URL('/api/status', ui.url));
     assert.equal(res.status, 200);
-    assert.equal(data.version, '0.7.0');
+    assert.equal(data.version, '0.8.0');
     assert.equal(data.config.provider, 'local');
     assert.equal(data.config.model, 'qwen2.5-coder:7b');
     assert.equal(data.config.baseUrl, 'http://127.0.0.1:11434/v1');
