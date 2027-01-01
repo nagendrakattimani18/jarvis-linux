@@ -210,7 +210,7 @@ export async function saveSettings(config, input, env = process.env) {
     saved,
     config: {
       provider: effectiveProvider,
-      model: backend.models,
+      model: backend.model,
       models,
       baseUrl: backend.baseUrl,
       apiKey: backend.apiKey,
