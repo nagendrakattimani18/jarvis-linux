@@ -1,29 +1,31 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import process from 'node:process';
 
 export const VERSION = '0.8.1';
-export const DEFAULT_LOCAL_BASE_URL = 'http://127.0.0.1:11434/v1';
-export const DEFAULT_API_BASE_URL = 'https://api.openai.com/v1';
-export const DEFAULT_LOCAL_MODEL = 'qwen2.5-coder:7b';
-export const DEFAULT_API_MODEL = 'gpt-4o-mini';
-export const DEFAULT_MAX_STEPS = 20;
-export const DEFAULT_REQUEST_TIMEOUT_MS = 300000;
-export const DEFAULT_COMMAND_TIMEOUT_SECONDS = 120;
-export const DEFAULT_MAX_OUTPUT_CHARS = 30000;
-export const DEFAULT_MAX_FILE_CHARS = 200000;
 
-export class ConfigError extends Error {}
+const PROVIDERS = new Set(['local', 'api']);
+const DEFAULT_MODELS = { local: 'qwen2.5-coder:7b', api: 'gpt-4o-mini' };
+const MAX_MODEL_CHARS = 200;
+const SETTINGS_VERSION = 1;
 
-function parseIntEnv(env, name, fallback, { min = 1, max = Number.MAX_SAFE_INTEGER } = {}) {
-  const raw = env[name];
-  if (raw === undefined || raw === '') return fallback;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new ConfigError(`${name} must be a whole number from ${min} to ${max}.`);
+function parseEnvFile(text) {
+  const values = {};
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!match) continue;
+    let value = match[2].trim();
+    if (
+      value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
+    ) {
+      value = value.slice(1, -1);
+    }
+    values[match[1]] = value;
   }
-  return value;
+  return values;
 }
 
 export function loadDotEnv(filePath, env = process.env) {
@@ -33,109 +35,186 @@ export function loadDotEnv(filePath, env = process.env) {
   } catch {
     return;
   }
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
-    if (!match) continue;
-    const key = match[1];
-    if (env[key] !== undefined) continue;
-    let value = match[2].trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-      value = value.slice(1, -1);
-    }
-    env[key] = value;
+  for (const [key, value] of Object.entries(parseEnvFile(text))) {
+    if (env[key] === undefined) env[key] = value;
   }
 }
 
-export function getConfigFile(env = process.env, cwd = process.cwd()) {
-  const raw = env.JARVIS_CONFIG_FILE;
-  if (raw && raw.trim()) {
-    const value = raw.trim();
-    return path.isAbsolute(value) ? value : path.resolve(cwd, value);
-  }
-  return path.join(os.homedir(), '.jarvis', 'config.json');
+function readLimit(value, fallback, { min = 1, max = Number.MAX_SAFE_INTEGER } = {}) {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
 }
 
-export function readSavedConfig(env = process.env, cwd = process.cwd()) {
-  const file = getConfigFile(env, cwd);
-  let text;
+function badRequest(message) {
+  const error = new Error(message);
+  error.status = 400;
+  return error;
+}
+
+export function resolveSettingsFile({ env = process.env, cwd = process.cwd(), home = os.homedir() } = {}) {
+  const custom = env.JARVIS_CONFIG_FILE ? String(env.JARVIS_CONFIG_FILE).trim() : '';
+  return custom ? path.resolve(cwd, custom) : path.join(home, '.jarvis', 'config.json');
+}
+
+function readSavedSettings(file) {
+  let raw;
   try {
-    text = fs.readFileSync(file, 'utf8');
+    raw = fs.readFileSync(file, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw new Error(`Cannot read settings file ${file}: ${error.message}`);
+  }
+
+  let data;
+  try {
+    data = JSON.parse(raw);
   } catch {
-    return { provider: null, models: {}, file };
+    throw new Error(`Settings file is not valid JSON: ${file}. Fix or remove it.`);
   }
-  try {
-    const data = JSON.parse(text);
-    const models = {};
-    if (data && typeof data.models === 'object' && data.models !== null) {
-      for (const key of ['local', 'api']) {
-        if (typeof data.models[key] === 'string' && data.models[key].trim()) {
-          models[key] = data.models[key].trim();
-        }
-      }
-    }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+
+  const rawProvider = typeof data.provider === 'string' ? data.provider.trim().toLowerCase() : '';
+  const provider = PROVIDERS.has(rawProvider) ? rawProvider : null;
+  const models = {};
+  for (const name of ['local', 'api']) {
+    const value = typeof data.models?.[name] === 'string' ? data.models[name].trim() : '';
+    if (value && value.length <= MAX_MODEL_CHARS) models[name] = value;
+  }
+  return { provider, models };
+}
+
+function backendFor(provider, modelName, env) {
+  if (provider === 'local') {
     return {
-      provider: data && (data.provider === 'local' || data.provider === 'api') ? data.provider : null,
-      models,
-      file,
+      baseUrl: (env.JARVIS_LOCAL_BASE_URL || 'http://127.0.0.1:11434/v1').replace(/\/+$/, ''),
+      model: modelName,
+      apiKey: env.JARVIS_LOCAL_API_KEY || '',
     };
-  } catch {
-    return { provider: null, models: {}, file };
   }
-}
-
-export function writeSavedConfig({ provider, models }, env = process.env, cwd = process.cwd()) {
-  const file = getConfigFile(env, cwd);
-  const data = {
-    version: 1,
-    provider,
-    models: {
-      local: models.local,
-      api: models.api,
-    },
+  return {
+    baseUrl: (env.JARVIS_API_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, ''),
+    model: modelName,
+    apiKey: env.JARVIS_API_KEY || '',
   };
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
-  fs.renameSync(temp, file);
-  return file;
 }
 
-export function loadConfig({ env = process.env, cwd = process.cwd(), provider: providerOverride, model: modelOverride, maxSteps: maxStepsOverride, requireApiKey = true } = {}) {
-  const saved = readSavedConfig(env, cwd);
+export function loadConfig({ env = process.env, cwd = process.cwd(), provider, model, maxSteps, requireApiKey = true } = {}) {
+  const workingDir = path.resolve(cwd);
+  const settingsFile = resolveSettingsFile({ env, cwd: workingDir });
+  const saved = readSavedSettings(settingsFile);
 
-  const providerRaw = (providerOverride ?? (env.JARVIS_PROVIDER || saved.provider || 'local')).toLowerCase();
-  if (providerRaw !== 'local' && providerRaw !== 'api') {
-    throw new ConfigError('JARVIS_PROVIDER must be "local" or "api".');
-  }
-  const provider = providerRaw;
-
-  const localBaseUrl = (env.JARVIS_LOCAL_BASE_URL || DEFAULT_LOCAL_BASE_URL).replace(/\/+$/, '');
-  const apiBaseUrl = (env.JARVIS_API_BASE_URL || DEFAULT_API_BASE_URL).replace(/\/+$/, '');
-  const localModel = env.JARVIS_LOCAL_MODEL || saved.models.local || DEFAULT_LOCAL_MODEL;
-  const apiModel = env.JARVIS_API_MODEL || saved.models.api || DEFAULT_API_MODEL;
-  const apiKey = env.JARVIS_API_KEY || '';
-
-  if (requireApiKey && provider === 'api' && !apiKey) {
-    throw new ConfigError('JARVIS_API_KEY is not set. Set it, or use provider "local".');
+  // Precedence: command-line options, then environment variables, then the saved settings file, then defaults.
+  const selected = String(provider || env.JARVIS_PROVIDER || saved?.provider || 'local').trim().toLowerCase();
+  if (!PROVIDERS.has(selected)) {
+    throw new Error(`Unknown provider "${selected}". Use "local" or "api".`);
   }
 
-  const modelDefault = provider === 'local' ? localModel : apiModel;
-  const model = modelOverride && modelOverride.trim() ? modelOverride.trim() : modelDefault;
+  const models = {
+    local: env.JARVIS_LOCAL_MODEL || saved?.models?.local || DEFAULT_MODELS.local,
+    api: env.JARVIS_API_MODEL || saved?.models?.api || DEFAULT_MODELS.api,
+  };
+  if (model) models[selected] = model;
+
+  const backend = backendFor(selected, models[selected], env);
+  if (selected === 'api' && !backend.apiKey && requireApiKey) {
+    throw new Error('JARVIS_API_KEY is not set. Add it to .env or export it, or use --provider local.');
+  }
+
+  const home = os.homedir();
+  const subagentsEnv = env.JARVIS_SUBAGENTS_FILE ? String(env.JARVIS_SUBAGENTS_FILE).trim() : '';
 
   return {
-    provider,
-    model,
-    models: { local: localModel, api: apiModel },
-    configFile: saved.file,
-    baseUrl: provider === 'local' ? localBaseUrl : apiBaseUrl,
-    apiKey: provider === 'local' ? env.JARVIS_LOCAL_API_KEY || '' : apiKey,
-    cwd,
-    maxSteps: maxStepsOverride ? parseIntEnv({ JARVIS_MAX_STEPS: maxStepsOverride }, 'JARVIS_MAX_STEPS', DEFAULT_MAX_STEPS, { min: 1, max: 100 }) : parseIntEnv(env, 'JARVIS_MAX_STEPS', DEFAULT_MAX_STEPS, { min: 1, max: 100 }),
-    requestTimeoutMs: parseIntEnv(env, 'JARVIS_REQUEST_TIMEOUT_MS', DEFAULT_REQUEST_TIMEOUT_MS, { min: 1000, max: 3600000 }),
-    commandTimeoutSeconds: parseIntEnv(env, 'JARVIS_COMMAND_TIMEOUT_SECONDS', DEFAULT_COMMAND_TIMEOUT_SECONDS, { min: 1, max: 600 }),
-    maxOutputChars: parseIntEnv(env, 'JARVIS_MAX_OUTPUT_CHARS', DEFAULT_MAX_OUTPUT_CHARS, { min: 100, max: 10000000 }),
-    maxFileChars: parseIntEnv(env, 'JARVIS_MAX_FILE_CHARS', DEFAULT_MAX_FILE_CHARS, { min: 100, max: 10000000 }),
+    provider: selected,
+    baseUrl: backend.baseUrl,
+    model: backend.model,
+    models,
+    apiKey: backend.apiKey,
+    cwd: workingDir,
+    homeDir: home,
+    settingsFile,
+    subagentsFile: subagentsEnv
+      ? path.resolve(workingDir, subagentsEnv)
+      : path.join(home, '.jarvis', 'subagents.json'),
+    maxSteps: readLimit(maxSteps ?? env.JARVIS_MAX_STEPS, 20, { min: 1, max: 50 }),
+    requestTimeoutMs: readLimit(env.JARVIS_REQUEST_TIMEOUT_MS, 300000, { min: 1000, max: 3600000 }),
+    commandTimeoutSeconds: readLimit(env.JARVIS_COMMAND_TIMEOUT_SECONDS, 120, { min: 1, max: 600 }),
+    maxOutputChars: readLimit(env.JARVIS_MAX_OUTPUT_CHARS, 30000, { min: 1000, max: 1000000 }),
+    maxFileChars: readLimit(env.JARVIS_MAX_FILE_CHARS, 200000, { min: 1000, max: 5000000 }),
+  };
+}
+
+export async function saveSettings(config, input, env = process.env) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw badRequest('Settings are missing.');
+  }
+
+  const selected = typeof input.provider === 'string' ? input.provider.trim().toLowerCase() : '';
+  if (!PROVIDERS.has(selected)) {
+    throw badRequest('Provider must be "local" or "api".');
+  }
+
+  const modelName = typeof input.model === 'string' ? input.model.trim() : '';
+  if (!modelName) throw badRequest('Model is required.');
+  if (modelName.length > MAX_MODEL_CHARS) {
+    throw badRequest(`Model name is too long (maximum ${MAX_MODEL_CHARS} characters).`);
+  }
+
+  const file = config.settingsFile || resolveSettingsFile({ env, cwd: config.cwd });
+  let existing = { provider: null, models: {} };
+  try {
+    existing = readSavedSettings(file) || existing;
+  } catch (error) {
+    throw badRequest(error.message);
+  }
+
+  const savedModels = {
+    local: existing.models.local || DEFAULT_MODELS.local,
+    api: existing.models.api || DEFAULT_MODELS.api,
+  };
+  savedModels[selected] = modelName;
+  const saved = {
+    version: SETTINGS_VERSION,
+    provider: selected,
+    models: savedModels,
+  };
+
+  // Use the same precedence as loadConfig so the live values match the next start.
+  // Check these before the write so a rejected save does not change the file.
+  const effectiveProvider = String(env.JARVIS_PROVIDER || saved.provider).trim().toLowerCase();
+  if (!PROVIDERS.has(effectiveProvider)) {
+    throw badRequest(`Unknown provider "${effectiveProvider}". Use "local" or "api".`);
+  }
+  const models = {
+    local: env.JARVIS_LOCAL_MODEL || saved.models.local || DEFAULT_MODELS.local,
+    api: env.JARVIS_API_MODEL || saved.models.api || DEFAULT_MODELS.api,
+  };
+  const backend = backendFor(effectiveProvider, models[effectiveProvider], env);
+  if ((selected === 'api' || effectiveProvider === 'api') && !String(env.JARVIS_API_KEY || '').trim()) {
+    throw badRequest('JARVIS_API_KEY is not set. Add it to .env or export it, then try again.');
+  }
+
+  try {
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    const temp = `${file}.${process.pid}.tmp`;
+    await fs.promises.writeFile(temp, `${JSON.stringify(saved, null, 2)}\n`, 'utf8');
+    await fs.promises.rename(temp, file);
+  } catch (error) {
+    const wrapped = new Error(`Cannot save settings to ${file}: ${error.message}`);
+    wrapped.status = 500;
+    throw wrapped;
+  }
+
+  return {
+    file,
+    saved,
+    config: {
+      provider: effectiveProvider,
+      model: backend.models,
+      models,
+      baseUrl: backend.baseUrl,
+      apiKey: backend.apiKey,
+      settingsFile: file,
+    },
   };
 }
