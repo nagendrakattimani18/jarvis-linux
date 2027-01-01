@@ -98,6 +98,9 @@ test('web UI serves the page on localhost with the chat, composer, and status pa
     assert.match(html, /id="settingProvider"/);
     assert.match(html, /id="settingModel"/);
     assert.match(html, /id="settingPreset"/);
+    for (const preset of ['groq', 'oneai', 'aion', 'gonka', 'openrouter', 'gemini', 'openai', 'opencode', 'lmstudio', 'ai_gateway', 'cohere', 'venice']) {
+      assert.match(html, new RegExp(`value="${preset}"`));
+    }
     assert.match(html, /id="settingBaseUrl"/);
     assert.match(html, /id="settingApiKey"/);
     assert.match(html, /id="removeApiKey"/);
@@ -105,6 +108,11 @@ test('web UI serves the page on localhost with the chat, composer, and status pa
     assert.match(html, /id="testProvider"/);
     assert.match(html, /id="fetchModels"/);
     assert.match(html, /id="availableModels"/);
+    assert.match(html, /id="providerForm"/);
+    assert.match(html, /id="providerName"/);
+    assert.match(html, /id="providerConnect"/);
+    assert.match(html, /id="providerModels"/);
+    assert.match(html, /id="customProvidersList"/);
     assert.match(html, /id="settingMaxSteps"/);
     assert.match(html, /id="settingRequestTimeout"/);
     assert.match(html, /id="settingCommandTimeout"/);
@@ -336,6 +344,61 @@ test('provider connection and model discovery use the entered endpoint and key',
     });
     assert.equal(invalid.res.status, 400);
     assert.match(invalid.data.error, /http:\/\/ or https:\/\//);
+  });
+});
+
+test('custom providers can be added, selected, persisted, and deleted without exposing keys', async () => {
+  await withUi(async ({ ui, dir }) => {
+    const request = (url, body, method = 'POST') => getJson(new URL(url, ui.url), {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+
+    const added = await request('/api/providers', {
+      name: 'Private-compatible',
+      baseUrl: 'https://provider.example.test/v1',
+      model: 'model-a',
+      apiKey: 'test-key',
+      models: ['model-a', 'model-b'],
+    });
+    assert.equal(added.res.status, 201);
+    assert.equal(added.data.provider.name, 'Private-compatible');
+    assert.equal(added.data.provider.apiKeyConfigured, true);
+    assert.equal(JSON.stringify(added.data).includes('test-key'), false);
+
+    const status = await request('/api/status', undefined, 'GET');
+    assert.equal(status.data.config.customProviders.length, 1);
+    assert.equal(status.data.config.customProviders[0].apiKeyConfigured, true);
+    assert.equal(JSON.stringify(status.data).includes('test-key'), false);
+
+    const active = await request('/api/settings', {
+      provider: 'api',
+      providerPreset: 'custom:' + added.data.provider.id,
+      model: 'model-b',
+      baseUrl: 'https://provider.example.test/v1',
+      apiKey: '',
+    });
+    assert.equal(active.res.status, 200);
+    const file = JSON.parse(await fs.readFile(path.join(dir, 'config.json'), 'utf8'));
+    assert.equal(file.providerPreset, 'custom:' + added.data.provider.id);
+    assert.equal(file.customProviders[0].model, 'model-b');
+    assert.equal(file.customProviders[0].apiKey, 'test-key');
+    const restarted = loadConfig({
+      env: { JARVIS_CONFIG_FILE: path.join(dir, 'config.json') },
+      cwd: dir,
+    });
+    assert.equal(restarted.provider, 'api');
+    assert.equal(restarted.model, 'model-b');
+    assert.equal(restarted.baseUrl, 'https://provider.example.test/v1');
+    assert.equal(restarted.apiKey, 'test-key');
+
+    const removed = await request('/api/providers/' + encodeURIComponent(added.data.provider.id), undefined, 'DELETE');
+    assert.equal(removed.res.status, 200);
+    const afterDelete = await request('/api/status', undefined, 'GET');
+    assert.equal(afterDelete.data.config.customProviders.length, 0);
+    assert.equal(afterDelete.data.config.providerPreset, 'openai');
+    assert.equal(afterDelete.data.config.apiKeyConfigured, false);
   });
 });
 

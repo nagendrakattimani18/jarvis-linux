@@ -105,7 +105,33 @@ export async function updateJarvis({
   const run = (args) => git(args, { cwd: rootDir, timeoutMs });
 
   const before = await run(['rev-parse', '--short', 'HEAD']);
-  const pull = await run(['pull', '--ff-only']);
+  let pull = await run(['pull', '--ff-only']);
+  let stashWarning = '';
+  if (!pull.ok && /local changes to the following files would be overwritten/i.test(pull.stderr || '')) {
+    const [upstream, status] = await Promise.all([
+      run(['rev-parse', '--verify', '@{upstream}']),
+      run(['status', '--porcelain', '--untracked-files=all']),
+    ]);
+    const hasUntracked = status.ok && status.stdout.split(/\r?\n/).some((line) => line.startsWith('??'));
+    if (upstream.ok && status.ok && status.stdout.trim() && !hasUntracked) {
+      const localMatchesUpstream = await run(['diff', '--quiet', upstream.stdout.trim(), '--']);
+      if (localMatchesUpstream.ok) {
+        const stash = await run(['stash', 'push', '--message', 'jarvis update: local files already match upstream']);
+        if (stash.ok && !/No local changes to save/i.test(stash.stdout)) {
+          pull = await run(['pull', '--ff-only']);
+          if (pull.ok) {
+            const drop = await run(['stash', 'drop', 'stash@{0}']);
+            if (!drop.ok) stashWarning = 'The update succeeded, but a redundant local-change backup remains in git stash.';
+          } else {
+            const restore = await run(['stash', 'pop']);
+            if (!restore.ok) {
+              stashWarning = 'The update failed; the saved local changes remain in git stash and can be restored with "git stash pop".';
+            }
+          }
+        }
+      }
+    }
+  }
   if (!pull.ok) {
     const detail = (pull.stderr || pull.stdout || 'git pull failed').trim();
     return {
@@ -115,6 +141,7 @@ export async function updateJarvis({
       lines: [
         `Cannot update JARVIS in ${rootDir}:`,
         ...detail.split(/\r?\n/).map((line) => `  ${line}`),
+        ...(stashWarning ? [`  ${stashWarning}`] : []),
         'Commit or remove local changes, check your network and git access, then run "jarvis --update" again.',
         'If you installed JARVIS with npm instead of git, run:',
         `  npm install -g ${REPOSITORY_URL}`,
@@ -141,6 +168,7 @@ export async function updateJarvis({
   const lines = [
     `Updated JARVIS${beforeSha && afterSha ? ` from commit ${beforeSha} to ${afterSha}` : ''}.`,
   ];
+  if (stashWarning) lines.push(stashWarning);
   if (version) lines.push(`Version is now ${version}.`);
   if (currentVersion && version && version !== currentVersion) {
     lines.push(`Restart JARVIS to use version ${version}.`);

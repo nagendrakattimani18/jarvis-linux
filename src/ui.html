@@ -187,9 +187,18 @@
             <label class="field-label" for="settingPreset">PROVIDER PRESET</label>
             <select id="settingPreset" name="preset">
               <option value="ollama">Ollama</option>
-              <option value="local">Local OpenAI-compatible server</option>
-              <option value="openai">OpenAI</option>
+              <option value="groq">Groq</option>
+              <option value="oneai">OneAIKey</option>
+              <option value="aion">Aion Labs</option>
+              <option value="gonka">Gonka Broker</option>
               <option value="openrouter">OpenRouter</option>
+              <option value="gemini">Google Gemini</option>
+              <option value="openai">OpenAI</option>
+              <option value="opencode">OpenCode Zen</option>
+              <option value="lmstudio">LM Studio</option>
+              <option value="ai_gateway">AI Gateway</option>
+              <option value="cohere">Cohere</option>
+              <option value="venice">Venice</option>
               <option value="custom">Custom provider</option>
             </select>
             <label class="field-label" for="settingModel">MODEL</label>
@@ -235,6 +244,30 @@
             <p class="agent-msg" id="settingsMsg"></p>
           </form>
           <div id="settingsConfig"><p class="muted">Loading…</p></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>ADD PROVIDER (MANUAL)</h3></div>
+          <form id="providerForm" class="agent-form settings-form">
+            <label class="field-label" for="providerName">PROVIDER NAME</label>
+            <input id="providerName" name="name" type="text" maxlength="80" placeholder="My compatible provider" required autocomplete="off">
+            <label class="field-label" for="providerBaseUrl">BASE URL</label>
+            <input id="providerBaseUrl" name="baseUrl" type="text" maxlength="2000" placeholder="https://api.example.com/v1" required autocomplete="off">
+            <label class="field-label" for="providerApiKey">API KEY</label>
+            <input id="providerApiKey" name="apiKey" type="password" maxlength="4096" placeholder="Optional API key" autocomplete="off">
+            <div class="agent-actions">
+              <button class="agent-cancel" id="providerConnect" type="button">Connect & fetch models</button>
+            </div>
+            <label class="field-label" for="providerModels">AVAILABLE MODELS</label>
+            <select id="providerModels" name="model" required disabled>
+              <option value="">Connect to load models</option>
+            </select>
+            <div class="agent-actions">
+              <button class="agent-submit" id="providerAdd" type="submit" disabled>Add provider</button>
+            </div>
+            <p class="agent-msg" id="providerMsg"></p>
+          </form>
+          <div class="card-head provider-list-head"><h3>SAVED CUSTOM PROVIDERS</h3></div>
+          <div id="customProvidersList"><p class="muted">Loading…</p></div>
         </div>
       </div>
     </section>

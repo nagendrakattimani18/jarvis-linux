@@ -1,6 +1,6 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
-import { VERSION, saveSettings } from './config.js';
+import { VERSION, deleteCustomProvider, loadConfig, saveCustomProvider, saveSettings } from './config.js';
 import { createHistory, runAgentTurn, toolDefinitionsFor } from './agent.js';
 import { runDoctor } from './doctor.js';
 import {
@@ -121,7 +121,7 @@ async function fetchProviderModels(body, config, fetchImpl) {
   }
   if (!Array.isArray(data?.data)) throw httpError(502, 'Provider response did not include a model list.');
   const models = data.data
-    .map((item) => item && typeof item.id === 'string' ? item.id : '')
+    .map((item) => typeof item === 'string' ? item : item && typeof item.id === 'string' ? item.id : '')
     .filter(Boolean);
   return { models };
 }
@@ -168,6 +168,15 @@ export async function startUiServer({
         maxOutputChars: config.maxOutputChars,
         maxFileChars: config.maxFileChars,
         settingsFile: config.settingsFile,
+        providerPreset: config.providerPreset || (config.provider === 'local' ? 'ollama' : 'openai'),
+        customProviders: (config.customProviders || []).map(({ id, name, baseUrl, model, models, apiKey }) => ({
+          id,
+          name,
+          baseUrl,
+          model,
+          models: models || [],
+          apiKeyConfigured: Boolean(apiKey),
+        })),
       },
       tools: toolDefinitionsFor().map((tool) => tool.function.name),
       doctor: summarizeDoctor(report),
@@ -285,9 +294,43 @@ export async function startUiServer({
           settings: {
             provider: config.provider,
             model: config.model,
+            providerPreset: config.providerPreset,
             configFile: config.settingsFile,
           },
         });
+      } catch (error) {
+        sendJson(res, error.status || 400, { error: error?.message || String(error) });
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/providers') {
+      try {
+        const body = await readJson(req);
+        const result = await saveCustomProvider(config, body, env);
+        const reloadEnv = { ...env, JARVIS_CONFIG_FILE: config.settingsFile };
+        Object.assign(config, loadConfig({ env: reloadEnv, cwd: config.cwd, requireApiKey: false }));
+        sendJson(res, 201, { ok: true, ...result });
+      } catch (error) {
+        sendJson(res, error.status || 400, { error: error?.message || String(error) });
+      }
+      return;
+    }
+
+    const customProviderMatch = /^\/api\/providers\/([^/]+)$/.exec(pathname);
+    if (req.method === 'DELETE' && customProviderMatch) {
+      try {
+        await deleteCustomProvider(config, decodeURIComponent(customProviderMatch[1]), env);
+        const reloadEnv = { ...env, JARVIS_CONFIG_FILE: config.settingsFile };
+        Object.assign(config, loadConfig({ env: reloadEnv, cwd: config.cwd, requireApiKey: false }));
+        sendJson(res, 200, { ok: true, customProviders: config.customProviders.map(({ id, name, baseUrl, model, models, apiKey }) => ({
+          id,
+          name,
+          baseUrl,
+          model,
+          models: models || [],
+          apiKeyConfigured: Boolean(apiKey),
+        })) });
       } catch (error) {
         sendJson(res, error.status || 400, { error: error?.message || String(error) });
       }

@@ -185,6 +185,43 @@ test('jarvis --update pulls new commits from a real non-bare git remote', async 
   });
 });
 
+test('jarvis --update fast-forwards local edits already included in upstream', async () => {
+  await withTempDir(async (dir) => {
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'JARVIS Test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'JARVIS Test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    };
+    const git = (args, cwd) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
+    const remote = path.join(dir, 'remote');
+    const work = path.join(dir, 'work');
+    await fs.mkdir(remote);
+    git(['init', '--quiet'], remote);
+    const oldPackage = `${JSON.stringify({ name: 'jarvis-linux', version: '0.7.0' }, null, 2)}\n`;
+    const newPackage = `${JSON.stringify({ name: 'jarvis-linux', version: '0.8.0' }, null, 2)}\n`;
+    await fs.writeFile(path.join(remote, 'package.json'), oldPackage);
+    git(['add', '.'], remote);
+    git(['commit', '-m', 'Version 0.7.0'], remote);
+    git(['clone', '--quiet', remote, work], dir);
+    await fs.writeFile(path.join(remote, 'package.json'), newPackage);
+    git(['add', '.'], remote);
+    git(['commit', '-m', 'Version 0.8.0'], remote);
+
+    await fs.writeFile(path.join(work, 'package.json'), newPackage);
+    assert.equal(git(['status', '--porcelain'], work).includes('package.json'), true);
+
+    const result = await updateJarvis({ rootDir: work, currentVersion: '0.7.0' });
+    assert.equal(result.ok, true);
+    assert.equal(result.updated, true);
+    assert.ok(result.lines.some((line) => /Version is now 0\.8\.0/.test(line)));
+    assert.equal(JSON.parse(await fs.readFile(path.join(work, 'package.json'), 'utf8')).version, '0.8.0');
+    assert.equal(git(['status', '--porcelain'], work), '');
+    assert.equal(git(['stash', 'list'], work), '');
+  });
+});
+
 test('jarvis --update calls the updater, prints its lines, and rejects a prompt', async () => {
   assert.match(HELP_TEXT, /--update\s+Pull the latest JARVIS updates from GitHub/);
 

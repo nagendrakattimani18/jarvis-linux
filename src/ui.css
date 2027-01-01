@@ -257,6 +257,14 @@
   .setting-check { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8aa0ba; }
   .setting-check input { accent-color: #22d3ee; }
   .settings-form .agent-msg.ok { color: #34d399; }
+  .custom-provider-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 0; border-top: 1px dashed rgba(56,189,248,.10);
+  }
+  .custom-provider-info { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
+  .custom-provider-info strong { color: #a5f3fc; font-size: 12px; }
+  .custom-provider-info span { color: #7d94ae; font-size: 10px; overflow-wrap: anywhere; }
+  .provider-delete { color: #fecdd3; border-color: rgba(251,113,133,.35); }
   .agent-msg { font-size: 11px; color: #fcd34d; line-height: 1.4; overflow-wrap: anywhere; }
   .agent-msg:empty { display: none; }
   .agent-item { padding: 8px 0; }

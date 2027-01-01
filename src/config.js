@@ -56,6 +56,35 @@ function badRequest(message) {
   return error;
 }
 
+function validateProviderProfile(input) {
+  const name = typeof input?.name === 'string' ? input.name.trim() : '';
+  const baseUrl = typeof input?.baseUrl === 'string' ? input.baseUrl.trim() : '';
+  const model = typeof input?.model === 'string' ? input.model.trim() : '';
+  const apiKey = typeof input?.apiKey === 'string' ? input.apiKey.trim() : '';
+  if (!name || name.length > 80) throw badRequest('Provider name is required and must be 80 characters or fewer.');
+  if (!model || model.length > MAX_MODEL_CHARS) throw badRequest('A valid model name is required (maximum 200 characters).');
+  if (!baseUrl || baseUrl.length > MAX_URL_CHARS) throw badRequest('A valid base URL is required (maximum 2000 characters).');
+  try {
+    const parsed = new URL(baseUrl);
+    if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error();
+  } catch {
+    throw badRequest('Base URL must be a valid http:// or https:// URL.');
+  }
+  if (apiKey.length > MAX_API_KEY_CHARS) throw badRequest('API key is too long.');
+  const models = Array.isArray(input.models)
+    ? [...new Set(input.models.filter((value) => typeof value === 'string').map((value) => value.trim()).filter(Boolean))]
+    : [];
+  return { name, baseUrl: baseUrl.replace(/\/+$/, ''), model, apiKey, models };
+}
+
+async function writeSavedSettings(file, saved) {
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  await fs.promises.writeFile(temp, `${JSON.stringify(saved, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  await fs.promises.chmod(temp, 0o600);
+  await fs.promises.rename(temp, file);
+}
+
 export function resolveSettingsFile({ env = process.env, cwd = process.cwd(), home = os.homedir() } = {}) {
   const custom = env.JARVIS_CONFIG_FILE ? String(env.JARVIS_CONFIG_FILE).trim() : '';
   return custom ? path.resolve(cwd, custom) : path.join(home, '.jarvis', 'config.json');
@@ -105,7 +134,24 @@ function readSavedSettings(file) {
     }
   }
   const savedCwd = typeof data.cwd === 'string' && data.cwd.trim() ? data.cwd.trim() : null;
-  return { provider, models, baseUrls, apiKeys, limits, cwd: savedCwd };
+  const customProviders = Array.isArray(data.customProviders)
+    ? data.customProviders.filter((item) =>
+        item && typeof item.id === 'string' && typeof item.name === 'string' &&
+        typeof item.baseUrl === 'string' && typeof item.model === 'string' &&
+        typeof item.apiKey === 'string',
+      ).map((item) => ({
+        id: item.id,
+        name: item.name.slice(0, 80),
+        baseUrl: item.baseUrl.slice(0, MAX_URL_CHARS).replace(/\/+$/, ''),
+        model: item.model.slice(0, MAX_MODEL_CHARS),
+        apiKey: item.apiKey.slice(0, MAX_API_KEY_CHARS),
+        models: Array.isArray(item.models)
+          ? item.models.filter((model) => typeof model === 'string' && model.length <= MAX_MODEL_CHARS).slice(0, 1000)
+          : [],
+      }))
+    : [];
+  const providerPreset = typeof data.providerPreset === 'string' ? data.providerPreset.slice(0, 100) : '';
+  return { provider, models, baseUrls, apiKeys, limits, cwd: savedCwd, customProviders, providerPreset };
 }
 
 function backendFor(provider, modelName, env, saved = null) {
@@ -115,6 +161,16 @@ function backendFor(provider, modelName, env, saved = null) {
       model: modelName,
       apiKey: env.JARVIS_LOCAL_API_KEY || saved?.apiKeys?.local || '',
     };
+  }
+  if (saved?.providerPreset?.startsWith('custom:')) {
+    const custom = saved.customProviders?.find((item) => `custom:${item.id}` === saved.providerPreset);
+    if (custom) {
+      return {
+        baseUrl: (env.JARVIS_API_BASE_URL || custom.baseUrl).replace(/\/+$/, ''),
+        model: env.JARVIS_API_MODEL || custom.model,
+        apiKey: env.JARVIS_API_KEY || custom.apiKey,
+      };
+    }
   }
   return {
     baseUrl: (env.JARVIS_API_BASE_URL || saved?.baseUrls?.api || DEFAULT_BASE_URLS.api).replace(/\/+$/, ''),
@@ -135,9 +191,12 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), provider, m
     throw new Error(`Unknown provider "${selected}". Use "local" or "api".`);
   }
 
+  const selectedCustom = saved?.providerPreset?.startsWith('custom:')
+    ? saved.customProviders?.find((item) => `custom:${item.id}` === saved.providerPreset)
+    : null;
   const models = {
     local: env.JARVIS_LOCAL_MODEL || saved?.models?.local || DEFAULT_MODELS.local,
-    api: env.JARVIS_API_MODEL || saved?.models?.api || DEFAULT_MODELS.api,
+    api: env.JARVIS_API_MODEL || selectedCustom?.model || saved?.models?.api || DEFAULT_MODELS.api,
   };
   if (model) models[selected] = model;
 
@@ -159,6 +218,8 @@ export function loadConfig({ env = process.env, cwd = process.cwd(), provider, m
     cwd: workingDir,
     homeDir: home,
     settingsFile,
+    providerPreset: saved?.providerPreset || (selected === 'local' ? 'ollama' : 'openai'),
+    customProviders: saved?.customProviders || [],
     subagentsFile: subagentsEnv
       ? path.resolve(workingDir, subagentsEnv)
       : path.join(home, '.jarvis', 'subagents.json'),
@@ -223,7 +284,16 @@ export async function saveSettings(config, input, env = process.env) {
   }
 
   const file = config.settingsFile || resolveSettingsFile({ env, cwd: config.cwd });
-  let existing = { provider: null, models: {}, baseUrls: {}, apiKeys: {}, limits: {}, cwd: null };
+  let existing = {
+    provider: null,
+    models: {},
+    baseUrls: {},
+    apiKeys: {},
+    limits: {},
+    cwd: null,
+    customProviders: [],
+    providerPreset: '',
+  };
   try {
     existing = readSavedSettings(file) || existing;
   } catch (error) {
@@ -251,6 +321,25 @@ export async function saveSettings(config, input, env = process.env) {
     }
     if (!workingDirectory.isDirectory()) throw badRequest(`Working folder is not a directory: ${savedCwd}`);
   }
+  const providerPreset = typeof input.providerPreset === 'string' && input.providerPreset.trim()
+    ? input.providerPreset.trim().slice(0, 100)
+    : (selected === 'local' ? 'ollama' : 'openai');
+  const customProviders = [...(existing.customProviders || [])];
+  if (providerPreset.startsWith('custom:')) {
+    const id = providerPreset.slice('custom:'.length);
+    const index = customProviders.findIndex((item) => item.id === id);
+    if (index < 0) throw badRequest('The selected custom provider no longer exists.');
+    const current = customProviders[index];
+    const updated = validateProviderProfile({
+      ...current,
+      name: current.name,
+      baseUrl: baseUrlInput || current.baseUrl,
+      model: modelName,
+      apiKey: input.removeApiKey === true ? '' : apiKeyInput || current.apiKey,
+      models: current.models,
+    });
+    customProviders[index] = { id, ...updated };
+  }
   const saved = {
     version: SETTINGS_VERSION,
     provider: selected,
@@ -258,6 +347,8 @@ export async function saveSettings(config, input, env = process.env) {
     baseUrls: savedBaseUrls,
     apiKeys: savedApiKeys,
     limits: savedLimits,
+    providerPreset,
+    customProviders,
     ...(savedCwd ? { cwd: savedCwd } : {}),
   };
 
@@ -271,17 +362,17 @@ export async function saveSettings(config, input, env = process.env) {
     local: env.JARVIS_LOCAL_MODEL || saved.models.local || DEFAULT_MODELS.local,
     api: env.JARVIS_API_MODEL || saved.models.api || DEFAULT_MODELS.api,
   };
+  if (providerPreset.startsWith('custom:')) {
+    const custom = customProviders.find((item) => `custom:${item.id}` === providerPreset);
+    if (custom && selected === 'api') models.api = custom.model;
+  }
   const backend = backendFor(effectiveProvider, models[effectiveProvider], env, saved);
   if ((selected === 'api' || effectiveProvider === 'api') && !backend.apiKey) {
     throw badRequest('JARVIS_API_KEY is not set. Add it to .env or export it, then try again.');
   }
 
   try {
-    await fs.promises.mkdir(path.dirname(file), { recursive: true });
-    const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-    await fs.promises.writeFile(temp, `${JSON.stringify(saved, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    await fs.promises.chmod(temp, 0o600);
-    await fs.promises.rename(temp, file);
+    await writeSavedSettings(file, saved);
   } catch (error) {
     const wrapped = new Error(`Cannot save settings to ${file}: ${error.message}`);
     wrapped.status = 500;
@@ -298,6 +389,8 @@ export async function saveSettings(config, input, env = process.env) {
       baseUrl: backend.baseUrl,
       apiKey: backend.apiKey,
       settingsFile: file,
+      providerPreset,
+      customProviders,
       cwd: savedCwd,
       maxSteps: readLimit(env.JARVIS_MAX_STEPS ?? savedLimits.maxSteps, 20, { min: 1, max: 50 }),
       requestTimeoutMs: readLimit(env.JARVIS_REQUEST_TIMEOUT_MS ?? savedLimits.requestTimeoutMs, 300000, { min: 1000, max: 3600000 }),
@@ -306,4 +399,73 @@ export async function saveSettings(config, input, env = process.env) {
       maxFileChars: readLimit(env.JARVIS_MAX_FILE_CHARS ?? savedLimits.maxFileChars, 200000, { min: 1000, max: 5000000 }),
     },
   };
+}
+
+export async function saveCustomProvider(config, input, env = process.env) {
+  const provider = validateProviderProfile(input);
+  const file = config.settingsFile || resolveSettingsFile({ env, cwd: config.cwd });
+  let existing = readSavedSettings(file) || {
+    provider: config.provider,
+    models: {},
+    baseUrls: {},
+    apiKeys: {},
+    limits: {},
+    customProviders: [],
+    providerPreset: '',
+    cwd: config.cwd,
+  };
+  if (existing.customProviders.some((item) => item.name.toLowerCase() === provider.name.toLowerCase())) {
+    throw badRequest(`A provider named "${provider.name}" already exists.`);
+  }
+  const savedProvider = { id: randomUUID(), ...provider };
+  const saved = { ...existing, customProviders: [...existing.customProviders, savedProvider] };
+  try {
+    await writeSavedSettings(file, saved);
+  } catch (error) {
+    const wrapped = new Error(`Cannot save settings to ${file}: ${error.message}`);
+    wrapped.status = 500;
+    throw wrapped;
+  }
+  return {
+    provider: {
+      id: savedProvider.id,
+      name: savedProvider.name,
+      baseUrl: savedProvider.baseUrl,
+      model: savedProvider.model,
+      models: savedProvider.models,
+      apiKeyConfigured: Boolean(savedProvider.apiKey),
+    },
+    customProviders: saved.customProviders.map(({ id, name, baseUrl, model, models, apiKey }) => ({
+      id,
+      name,
+      baseUrl,
+      model,
+      models,
+      apiKeyConfigured: Boolean(apiKey),
+    })),
+  };
+}
+
+export async function deleteCustomProvider(config, id, env = process.env) {
+  const file = config.settingsFile || resolveSettingsFile({ env, cwd: config.cwd });
+  let saved;
+  try {
+    saved = readSavedSettings(file);
+  } catch (error) {
+    throw badRequest(error.message);
+  }
+  const customProviders = saved?.customProviders || [];
+  if (!customProviders.some((item) => item.id === id)) throw badRequest('Custom provider not found.');
+  saved.customProviders = customProviders.filter((item) => item.id !== id);
+  if (saved.providerPreset === `custom:${id}`) {
+    saved.providerPreset = saved.provider === 'local' ? 'ollama' : 'openai';
+  }
+  try {
+    await writeSavedSettings(file, saved);
+  } catch (error) {
+    const wrapped = new Error(`Cannot save settings to ${file}: ${error.message}`);
+    wrapped.status = 500;
+    throw wrapped;
+  }
+  return saved;
 }

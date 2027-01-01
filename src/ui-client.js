@@ -11,6 +11,8 @@
     editing: null,
     view: 'dashboard',
     models: { local: 'qwen2.5-coder:7b', api: 'gpt-4o-mini' },
+    customProviders: [],
+    discoveredProviderModels: [],
   };
 
   const TOOL_LABELS = {
@@ -283,18 +285,30 @@
     $('settingCommandTimeout').value = String(cfg.commandTimeoutSeconds ?? 120);
     $('settingMaxOutput').value = String(cfg.maxOutputChars ?? 30000);
     $('settingMaxFile').value = String(cfg.maxFileChars ?? 200000);
+    state.customProviders = Array.isArray(cfg.customProviders) ? cfg.customProviders : [];
     $('availableModels').textContent = '';
     $('availableModels').appendChild(el('option', '', 'Fetch models to see available models'));
     $('availableModels').disabled = true;
 
-    const preset = cfg.provider === 'api'
+    const preset = cfg.providerPreset || (cfg.provider === 'api'
       ? (cfg.baseUrl === 'https://openrouter.ai/api/v1'
         ? 'openrouter'
         : cfg.baseUrl === 'https://api.openai.com/v1'
           ? 'openai'
           : 'custom')
-      : (cfg.baseUrl === 'http://127.0.0.1:11434/v1' ? 'ollama' : 'local');
+      : (cfg.baseUrl === 'http://127.0.0.1:11434/v1' ? 'ollama' : 'custom'));
+    const presetSelect = $('settingPreset');
+    for (const option of Array.from(presetSelect.options)) {
+      if (option.value.startsWith('custom:')) option.remove();
+    }
+    for (const provider of state.customProviders) {
+      const option = el('option', '', '★ ' + provider.name);
+      option.value = 'custom:' + provider.id;
+      presetSelect.appendChild(option);
+    }
     $('settingPreset').value = preset;
+    if (!$('settingPreset').value) $('settingPreset').value = 'custom';
+    renderCustomProviders(state.customProviders);
     const box = $('settingsConfig');
     box.textContent = '';
     const rows = [
@@ -329,20 +343,47 @@
 
   function applyProviderPreset() {
     const preset = $('settingPreset').value;
+    const custom = preset.startsWith('custom:')
+      ? state.customProviders.find((item) => item.id === preset.slice('custom:'.length))
+      : null;
+    if (custom) {
+      $('settingProvider').value = 'api';
+      $('settingBaseUrl').value = custom.baseUrl;
+      $('settingModel').value = custom.model;
+      $('settingApiKey').value = '';
+      $('settingApiKey').placeholder = custom.apiKeyConfigured
+        ? 'Saved key configured; enter a new value only to replace it'
+        : 'Optional API key';
+      $('settingsMsg').textContent = '';
+      $('settingsMsg').className = 'agent-msg';
+      return;
+    }
     const presets = {
-      ollama: { provider: 'local', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5-coder:7b' },
-      local: { provider: 'local', baseUrl: '', model: 'llama3.2:3b' },
+      ollama: { provider: 'local', baseUrl: 'http://localhost:11434/v1', model: 'hermes3', keyHint: '' },
+      groq: { provider: 'api', baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-20b', keyHint: 'GROQ_API_KEY' },
+      oneai: { provider: 'api', baseUrl: 'https://api.oneaiapikey.com/v1', model: 'beam-1-0:free', keyHint: 'ONEAI_API_KEY' },
+      aion: { provider: 'api', baseUrl: 'https://api.aionlabs.ai/v1', model: 'aion-labs/aion-3.5', keyHint: 'AION_API_KEY' },
+      gonka: { provider: 'api', baseUrl: 'https://proxy.gonkabroker.com/v1', model: 'zai-org/GLM-5.3-Flash', keyHint: 'GONKA_API_KEY' },
+      openrouter: { provider: 'api', baseUrl: 'https://openrouter.ai/api/v1', model: 'meta-llama/llama-3.3-70b-instruct:free', keyHint: 'OPENROUTER_API_KEY' },
+      gemini: { provider: 'api', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/', model: 'gemini-2.0-flash', keyHint: 'GEMINI_API_KEY' },
       openai: { provider: 'api', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-      openrouter: { provider: 'api', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' },
-      custom: { provider: 'api', baseUrl: '', model: '' },
+      opencode: { provider: 'api', baseUrl: 'https://api.opencode.zen/v1', model: 'claude-sonnet-4.5', keyHint: 'OPENCODE_API_KEY' },
+      lmstudio: { provider: 'api', baseUrl: 'https://api.lmstudio.ai/v1', model: 'bionic/beam-1.0', keyHint: 'LMSTUDIO_API_KEY' },
+      ai_gateway: { provider: 'api', baseUrl: 'https://ai-gateway.vercel.dev/v1', model: 'gpt-4o-mini', keyHint: 'AI_GATEWAY_API_KEY' },
+      cohere: { provider: 'api', baseUrl: 'https://api.cohere.com/v1', model: 'command-r-plus', keyHint: 'COHERE_API_KEY' },
+      venice: { provider: 'api', baseUrl: 'https://api.venice.ai/api/v1', model: 'venice-2.5', keyHint: 'VENICE_API_KEY' },
+      custom: { provider: 'api', baseUrl: 'http://localhost:1234/v1', model: 'local-model', keyHint: '' },
     };
     const selected = presets[preset];
     if (!selected) return;
     $('settingProvider').value = selected.provider;
     if (selected.baseUrl) $('settingBaseUrl').value = selected.baseUrl;
     if (selected.model) $('settingModel').value = selected.model;
-    $('settingApiKey').placeholder = selected.provider === 'api'
-      ? 'API key required'
+    $('settingApiKey').value = '';
+    $('settingApiKey').placeholder = selected.keyHint
+      ? 'API key required (or set ' + selected.keyHint + ')'
+      : selected.provider === 'api'
+        ? 'API key required'
       : 'Optional API key';
     $('settingsMsg').textContent = '';
   }
@@ -374,6 +415,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           provider,
+          providerPreset: $('settingPreset').value,
           model,
           baseUrl,
           apiKey,
@@ -450,6 +492,150 @@
       msg.textContent = error.message;
     } finally {
       button.disabled = false;
+    }
+  }
+
+  function renderCustomProviders(providers) {
+    const box = $('customProvidersList');
+    box.textContent = '';
+    if (!providers.length) {
+      box.appendChild(el('p', 'muted', 'No custom providers saved yet.'));
+      return;
+    }
+    for (const provider of providers) {
+      const row = el('div', 'custom-provider-item');
+      const info = el('div', 'custom-provider-info');
+      info.appendChild(el('strong', 'mono', provider.name));
+      info.appendChild(el('span', 'mono', provider.model + ' · ' + provider.baseUrl));
+      const actions = el('div', 'agent-actions');
+      const use = el('button', 'agent-cancel', 'Use');
+      use.type = 'button';
+      use.dataset.action = 'use';
+      use.dataset.id = provider.id;
+      const remove = el('button', 'agent-cancel provider-delete', 'Delete');
+      remove.type = 'button';
+      remove.dataset.action = 'delete';
+      remove.dataset.id = provider.id;
+      actions.append(use, remove);
+      row.append(info, actions);
+      box.appendChild(row);
+    }
+  }
+
+  async function connectCustomProvider() {
+    const button = $('providerConnect');
+    const msg = $('providerMsg');
+    const baseUrl = $('providerBaseUrl').value.trim();
+    const apiKey = $('providerApiKey').value.trim();
+    if (!baseUrl) {
+      msg.textContent = 'Base URL is required.';
+      return;
+    }
+    button.disabled = true;
+    msg.className = 'agent-msg';
+    msg.textContent = 'Connecting and fetching models…';
+    try {
+      const res = await fetch('/api/providers/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'api', baseUrl, apiKey }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      state.discoveredProviderModels = data.models;
+      const select = $('providerModels');
+      select.textContent = '';
+      if (!data.models.length) {
+        select.appendChild(el('option', '', 'Provider returned no models'));
+        select.disabled = true;
+        $('providerAdd').disabled = true;
+        msg.textContent = 'Connected, but the provider returned no models.';
+        return;
+      }
+      select.appendChild(el('option', '', 'Choose a model'));
+      for (const model of data.models) {
+        const option = el('option', '', model);
+        option.value = model;
+        select.appendChild(option);
+      }
+      select.disabled = false;
+      msg.className = 'agent-msg ok';
+      msg.textContent = 'Connected. Found ' + data.models.length + ' model' + (data.models.length === 1 ? '' : 's') + '.';
+    } catch (error) {
+      state.discoveredProviderModels = [];
+      msg.className = 'agent-msg';
+      msg.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function addCustomProvider(event) {
+    event.preventDefault();
+    const msg = $('providerMsg');
+    const name = $('providerName').value.trim();
+    const baseUrl = $('providerBaseUrl').value.trim();
+    const apiKey = $('providerApiKey').value.trim();
+    const model = $('providerModels').value;
+    if (!name || !baseUrl || !model) {
+      msg.className = 'agent-msg';
+      msg.textContent = 'Provider name, base URL, and a fetched model are required.';
+      return;
+    }
+    const button = $('providerAdd');
+    button.disabled = true;
+    msg.textContent = 'Saving provider…';
+    try {
+      const res = await fetch('/api/providers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, baseUrl, apiKey, model, models: state.discoveredProviderModels }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      $('providerForm').reset();
+      $('providerModels').textContent = '';
+      $('providerModels').appendChild(el('option', '', 'Connect to load models'));
+      $('providerModels').disabled = true;
+      state.discoveredProviderModels = [];
+      await loadStatus();
+      $('settingPreset').value = 'custom:' + data.provider.id;
+      applyProviderPreset();
+      await submitSettings({ preventDefault() {} });
+      msg.className = 'agent-msg ok';
+      msg.textContent = 'Saved and selected provider "' + data.provider.name + '".';
+    } catch (error) {
+      msg.className = 'agent-msg';
+      msg.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function handleCustomProviderAction(event) {
+    const button = event.target.closest('button[data-action]');
+    if (!button) return;
+    const provider = state.customProviders.find((item) => item.id === button.dataset.id);
+    if (!provider) return;
+    if (button.dataset.action === 'use') {
+      $('settingPreset').value = 'custom:' + provider.id;
+      applyProviderPreset();
+      await submitSettings({ preventDefault() {} });
+      return;
+    }
+    if (button.dataset.action === 'delete' && window.confirm('Delete custom provider "' + provider.name + '"?')) {
+      button.disabled = true;
+      try {
+        const res = await fetch('/api/providers/' + encodeURIComponent(provider.id), { method: 'DELETE' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        await loadStatus();
+      } catch (error) {
+        $('settingsMsg').className = 'agent-msg';
+        $('settingsMsg').textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
     }
   }
 
@@ -715,6 +901,12 @@
   $('settingsForm').addEventListener('submit', submitSettings);
   $('settingProvider').addEventListener('change', syncModelForProvider);
   $('settingPreset').addEventListener('change', applyProviderPreset);
+  $('providerConnect').addEventListener('click', connectCustomProvider);
+  $('providerForm').addEventListener('submit', addCustomProvider);
+  $('customProvidersList').addEventListener('click', handleCustomProviderAction);
+  $('providerModels').addEventListener('change', () => {
+    $('providerAdd').disabled = !$('providerModels').value;
+  });
   $('testProvider').addEventListener('click', () => checkProvider(false));
   $('fetchModels').addEventListener('click', () => checkProvider(true));
   $('availableModels').addEventListener('change', () => {
