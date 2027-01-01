@@ -6,6 +6,7 @@ import { createHistory, runAgentTurn } from './agent.js';
 import { formatDoctorReport, runDoctor } from './doctor.js';
 import { loadSubagents } from './subagents.js';
 import { startUiServer } from './ui.js';
+import { updateJarvis } from './update.js';
 
 export const HELP_TEXT = `JARVIS Linux agent - full-access AI agent for your PC
 
@@ -18,6 +19,7 @@ Options:
   --cwd <path>            Working directory for the agent (default: current directory)
   --max-steps <number>    Max model and tool rounds per message (default: 20)
   --doctor                Check Node, model endpoint, configured model, and API settings
+  --update                Pull the latest JARVIS updates from GitHub
   --ui                    Start the local web UI and open it in your browser
   --port <number>         Port for the web UI (default: 4317)
   -h, --help              Show this help
@@ -72,6 +74,7 @@ export function parseArgs(argv) {
     maxSteps: null,
     port: null,
     doctor: false,
+    update: false,
     ui: false,
     prompt: [],
   };
@@ -85,6 +88,8 @@ export function parseArgs(argv) {
       options.version = true;
     } else if (arg === '--doctor') {
       options.doctor = true;
+    } else if (arg === '--update') {
+      options.update = true;
     } else if (arg === '--ui') {
       options.ui = true;
     } else if (arg === '--') {
@@ -173,6 +178,29 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   if (options.version) {
     log(VERSION);
     return 0;
+  }
+
+  if (options.update && options.prompt.length > 0) {
+    warn('Error: --update cannot be used with a prompt.');
+    return 1;
+  }
+  if (options.update) {
+    let result;
+    try {
+      result = await (io.updateJarvis || updateJarvis)({
+        rootDir: io.packageRoot,
+        currentVersion: VERSION,
+        git: io.runGit,
+      });
+    } catch (error) {
+      warn(`Error: ${error.message}`);
+      return 1;
+    }
+    for (const line of result.lines) {
+      if (result.ok) log(line);
+      else warn(line);
+    }
+    return result.code;
   }
 
   if (options.ui && options.prompt.length > 0) {
