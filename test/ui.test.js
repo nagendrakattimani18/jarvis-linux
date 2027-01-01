@@ -139,6 +139,7 @@ test('web UI serves the page on localhost with the chat, composer, and status pa
     assert.match(client, /agent-edit/);
     assert.match(client, /\/api\/agents/);
     assert.match(client, /\/api\/chat/);
+    assert.match(client, /\/api\/activity/);
     assert.match(client, /\/api\/status/);
     assert.match(client, /\/api\/settings/);
     assert.match(client, /submitSettings/);
@@ -476,6 +477,73 @@ test('POST /api/settings rejects bad input and leaves the saved file unchanged',
   );
 });
 
+test('GET /api/activity exposes tool start and result events while a chat request is still running', async () => {
+  const replies = [
+    {
+      choices: [{
+        message: {
+          role: 'assistant',
+          tool_calls: [{
+            id: 'call_live_1',
+            type: 'function',
+            function: {
+              name: 'shell',
+              arguments: JSON.stringify({ command: `node -e "setTimeout(() => console.log('live-tool-done'), 1200)"` }),
+            },
+          }],
+        },
+      }],
+    },
+    { choices: [{ message: { role: 'assistant', content: 'Finished checking.' } }] },
+  ];
+
+  await withUi(async ({ ui }) => {
+    let responseFinished = false;
+    const chatRequest = fetch(new URL('/api/chat', ui.url), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'check it live' }),
+    }).then(async (res) => {
+      responseFinished = true;
+      return { res, data: await res.json() };
+    });
+
+    let cursor = 0;
+    const events = [];
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && !events.some((event) => event.type === 'tool_start')) {
+      const { res, data } = await getJson(new URL('/api/activity?after=' + cursor, ui.url));
+      assert.equal(res.status, 200);
+      events.push(...data.events);
+      if (data.events.length) cursor = data.events.at(-1).sequence;
+      if (!events.some((event) => event.type === 'tool_start')) {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+    }
+
+    assert.ok(events.some((event) => event.type === 'request_start'));
+    assert.ok(events.some((event) => event.type === 'model_request'));
+    assert.ok(events.some((event) => event.type === 'tool_start' && event.name === 'shell'), JSON.stringify(events));
+    assert.equal(responseFinished, false);
+
+    while (Date.now() < deadline && !events.some((event) => event.type === 'tool_result')) {
+      const { data } = await getJson(new URL('/api/activity?after=' + cursor, ui.url));
+      events.push(...data.events);
+      if (data.events.length) cursor = data.events.at(-1).sequence;
+      if (!events.some((event) => event.type === 'tool_result')) {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+    }
+    assert.ok(events.some((event) => event.type === 'tool_result' && event.result.stdout.includes('live-tool-done')));
+    const response = await chatRequest;
+    assert.equal(response.res.status, 200);
+    assert.equal(response.data.reply, 'Finished checking.');
+    assert.ok(events.every((event, index) => index === 0 || event.sequence > events[index - 1].sequence));
+  }, {
+    setup: () => makeModelFetch({ replies }),
+  });
+});
+
 test('POST /api/chat runs the agent, shows tool calls, keeps history, and clears the session', async () => {
   const replies = [
     {
@@ -554,6 +622,9 @@ test('POST /api/chat runs the agent, shows tool calls, keeps history, and clears
       assert.deepEqual(cleared.data.stats, { messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 });
       assert.equal(ui.state.history.length, 1);
       assert.equal(ui.state.history[0].role, 'system');
+      const activity = await getJson(new URL('/api/activity', ui.url));
+      assert.deepEqual(activity.data.events, []);
+      assert.equal(activity.data.latestSequence, 0);
 
       const status = await getJson(new URL('/api/status', ui.url));
       assert.deepEqual(status.data.stats, { messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 });

@@ -14,6 +14,10 @@
     customProviders: [],
     discoveredProviderModels: [],
     logIndex: 0,
+    activityCursor: 0,
+    toolCards: new Map(),
+    pollingActivity: false,
+    activityPollWarning: false,
   };
 
   const TOOL_LABELS = {
@@ -40,6 +44,19 @@
     update_subagent: 'Change the instructions, tools, or model of a saved sub-agent.',
     delete_subagent: 'Delete a saved sub-agent.',
     run_subagent: 'Run a saved sub-agent on a task in a fresh conversation.',
+  };
+
+  const TOOL_ACTIVITY = {
+    shell: 'Running shell command',
+    read_file: 'Reading file',
+    write_file: 'Writing file',
+    edit_file: 'Editing file',
+    list_dir: 'Inspecting directory',
+    create_subagent: 'Creating sub-agent',
+    list_subagents: 'Checking saved sub-agents',
+    update_subagent: 'Updating sub-agent',
+    delete_subagent: 'Deleting sub-agent',
+    run_subagent: 'Running sub-agent',
   };
 
   const INTRO_HTML = 'Ask JARVIS to do real work on this PC. It can run shell commands and read, write, and list files with your user permissions. <b>Every tool call shows the arguments and the result below.</b>';
@@ -169,12 +186,18 @@
     return JSON.stringify(r, null, 2);
   }
 
-  function addTool(tool) {
+  function addTool(tool, running = false) {
+    const existing = state.toolCards.get(tool.id);
+    if (existing) {
+      updateTool(existing, tool, running);
+      return;
+    }
+
     const card = el('div', 'tool');
     const head = el('div', 'tool-head');
     const title = el('div', 'tool-title');
     head.appendChild(el('span', 'name mono', tool.name));
-    title.appendChild(el('span', 'tool-kind', 'TOOL EXECUTION'));
+    title.appendChild(el('span', 'tool-kind', tool.activityLabel || TOOL_ACTIVITY[tool.name] || 'Running tool'));
     title.appendChild(el('time', 'tool-time mono', new Date().toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
@@ -182,26 +205,95 @@
     })));
     head.appendChild(title);
 
-    const failed = !tool.result || tool.result.error;
+    const failed = Boolean(tool.result && tool.result.error);
     const seconds = tool.duration_ms === null || tool.duration_ms === undefined
       ? ''
       : ' · ' + (tool.duration_ms / 1000).toFixed(1) + 's';
-    const label = failed ? '✗ error' : '✓ done';
-    const status = el('span', 'ok mono' + (failed ? ' bad' : ''), label + seconds);
+    const label = running ? '◌ running' : failed ? '✗ error' : '✓ done';
+    const status = el('span', 'ok mono' + (failed ? ' bad' : '') + (running ? ' active' : ''), label + seconds);
 
     head.appendChild(status);
     card.appendChild(head);
     const sections = el('div', 'tool-sections');
     const args = el('section', 'tool-section');
     args.appendChild(el('div', 'tool-section-label', 'INPUT ARGUMENTS'));
-    args.appendChild(el('pre', 'tool-body mono', JSON.stringify(tool.arguments || {}, null, 2)));
+    const argsBody = el('pre', 'tool-body mono', JSON.stringify(tool.arguments || {}, null, 2));
+    args.appendChild(argsBody);
     const result = el('section', 'tool-section');
-    result.appendChild(el('div', 'tool-section-label', failed ? 'ERROR OUTPUT' : 'EXECUTION OUTPUT'));
-    result.appendChild(el('pre', 'tool-body mono', formatResult(tool)));
+    const resultLabel = el('div', 'tool-section-label', running ? 'LIVE STATUS' : failed ? 'ERROR OUTPUT' : 'EXECUTION OUTPUT');
+    const resultBody = el('pre', 'tool-body mono', running ? 'Tool started; waiting for its result…' : formatResult(tool));
+    result.append(resultLabel, resultBody);
     sections.append(args, result);
     card.appendChild(sections);
+    const cardState = { card, status, resultLabel, resultBody };
+    if (tool.id) state.toolCards.set(tool.id, cardState);
     stream.appendChild(card);
     scrollStream();
+  }
+
+  function updateTool(cardState, tool, running = false) {
+    const failed = Boolean(tool.result && tool.result.error);
+    const seconds = tool.duration_ms === null || tool.duration_ms === undefined
+      ? ''
+      : ' · ' + (tool.duration_ms / 1000).toFixed(1) + 's';
+    cardState.status.className = 'ok mono' + (failed ? ' bad' : '') + (running ? ' active' : '');
+    cardState.status.textContent = (running ? '◌ running' : failed ? '✗ error' : '✓ done') + seconds;
+    cardState.resultLabel.textContent = running ? 'LIVE STATUS' : failed ? 'ERROR OUTPUT' : 'EXECUTION OUTPUT';
+    cardState.resultBody.textContent = running ? 'Tool started; waiting for its result…' : formatResult(tool);
+    scrollStream();
+  }
+
+  function addActivityNote(event, label, detail) {
+    const row = el('div', 'activity-note ' + event.type);
+    row.appendChild(el('span', 'activity-marker', event.type === 'request_error' ? '!' : '›'));
+    const body = el('div', 'activity-note-body');
+    body.appendChild(logMeta('ACTIVITY', label));
+    body.appendChild(el('div', 'activity-detail', detail));
+    row.appendChild(body);
+    stream.appendChild(row);
+    scrollStream();
+  }
+
+  function renderActivity(event) {
+    if (event.type === 'request_start') {
+      addActivityNote(event, 'TASK RECEIVED', 'Preparing request and inspecting the available actions.');
+    } else if (event.type === 'model_request') {
+      addActivityNote(event, 'MODEL CHECK', 'Step ' + event.step + ' of ' + event.maxSteps + ' · checking the request and choosing the next action.');
+    } else if (event.type === 'tool_start') {
+      addTool({
+        id: event.id,
+        name: event.name,
+        arguments: event.arguments,
+        activityLabel: TOOL_ACTIVITY[event.name] || 'Running tool',
+      }, true);
+    } else if (event.type === 'tool_result') {
+      const card = state.toolCards.get(event.id);
+      if (card) updateTool(card, event);
+      else addTool(event);
+    } else if (event.type === 'request_error') {
+      addActivityNote(event, 'TASK FAILED', event.error);
+    }
+  }
+
+  async function pollActivity() {
+    if (state.pollingActivity) return;
+    state.pollingActivity = true;
+    try {
+      const res = await fetch('/api/activity?after=' + state.activityCursor);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      for (const event of data.events || []) {
+        state.activityCursor = Math.max(state.activityCursor, event.sequence);
+        renderActivity(event);
+      }
+    } catch (error) {
+      if (!state.activityPollWarning) {
+        state.activityPollWarning = true;
+        addActivityNote({ type: 'request_error' }, 'ACTIVITY FEED UNAVAILABLE', error.message);
+      }
+    } finally {
+      state.pollingActivity = false;
+    }
   }
 
   function renderStats(stats) {
@@ -862,6 +954,8 @@
     updateBusy();
     addMessage('user', text);
 
+    const activityTimer = setInterval(pollActivity, 250);
+    await pollActivity();
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
@@ -875,6 +969,7 @@
         data = { error: 'The server returned an invalid reply (HTTP ' + res.status + ').' };
       }
 
+      await pollActivity();
       for (const tool of data.tools || []) addTool(tool);
 
       if (!res.ok) {
@@ -889,6 +984,8 @@
     } catch (error) {
       addError('Cannot reach the JARVIS server. Is the terminal still open? (' + error.message + ')');
     } finally {
+      clearInterval(activityTimer);
+      await pollActivity();
       state.busy = false;
       updateBusy();
       input.focus();
@@ -905,6 +1002,9 @@
     }
     stream.textContent = '';
     state.logIndex = 0;
+    state.activityCursor = 0;
+    state.toolCards.clear();
+    state.activityPollWarning = false;
     addIntro();
     renderStats({ messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 });
     input.focus();

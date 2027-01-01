@@ -142,6 +142,14 @@ export async function startUiServer({
     history: createHistory(config),
     busy: false,
     stats: { messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 },
+    activity: [],
+    activitySequence: 0,
+  };
+
+  const recordActivity = (event) => {
+    const entry = { sequence: ++state.activitySequence, at: new Date().toISOString(), ...event };
+    state.activity.push(entry);
+    if (state.activity.length > 500) state.activity.shift();
   };
 
   const runStatus = async () => {
@@ -206,10 +214,14 @@ export async function startUiServer({
     state.busy = true;
     const tools = [];
     const pending = new Map();
+    recordActivity({ type: 'request_start' });
     try {
       const result = await runAgentTurn(state.history, message, {
         config,
         fetchImpl,
+        onModelRequest({ step, maxSteps }) {
+          recordActivity({ type: 'model_request', step, maxSteps });
+        },
         onToolCall(call) {
           const entry = {
             id: call.id,
@@ -220,6 +232,12 @@ export async function startUiServer({
           };
           pending.set(call.id, { entry, startedAt: Date.now() });
           tools.push(entry);
+          recordActivity({
+            type: 'tool_start',
+            id: call.id,
+            name: call.name,
+            arguments: call.arguments,
+          });
         },
         onToolResult(call, toolResult) {
           const item = pending.get(call.id);
@@ -229,12 +247,20 @@ export async function startUiServer({
           pending.delete(call.id);
           state.stats.toolCalls += 1;
           state.stats.toolMs += item.entry.duration_ms;
+          recordActivity({
+            type: 'tool_result',
+            id: call.id,
+            name: call.name,
+            result: toolResult,
+            duration_ms: item.entry.duration_ms,
+          });
         },
       });
 
       state.stats.messages += 1;
       const tokens = Number(result.usage?.total_tokens);
       if (Number.isFinite(tokens)) state.stats.tokens += tokens;
+      recordActivity({ type: 'assistant_response', reply: result.content || '' });
 
       sendJson(res, 200, {
         reply: result.content,
@@ -244,6 +270,7 @@ export async function startUiServer({
         stats: { ...state.stats },
       });
     } catch (error) {
+      recordActivity({ type: 'request_error', error: error?.message || String(error) });
       sendJson(res, 502, {
         error: error?.message || String(error),
         tools,
@@ -281,6 +308,16 @@ export async function startUiServer({
 
     if (req.method === 'GET' && pathname === '/api/status') {
       sendJson(res, 200, await runStatus());
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/activity') {
+      const after = Number.parseInt(url.searchParams.get('after') || '0', 10);
+      sendJson(res, 200, {
+        events: state.activity.filter((event) => event.sequence > (Number.isFinite(after) ? after : 0)),
+        latestSequence: state.activitySequence,
+        busy: state.busy,
+      });
       return;
     }
 
@@ -404,6 +441,8 @@ export async function startUiServer({
     if (req.method === 'POST' && pathname === '/api/clear') {
       state.history = createHistory(config);
       state.stats = { messages: 0, toolCalls: 0, toolMs: 0, tokens: 0 };
+      state.activity = [];
+      state.activitySequence = 0;
       sendJson(res, 200, { ok: true, stats: { ...state.stats } });
       return;
     }

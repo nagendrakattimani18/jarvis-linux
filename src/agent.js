@@ -99,6 +99,7 @@ export async function runAgentTurn(
     config,
     fetchImpl,
     execute = executeTool,
+    onModelRequest,
     onToolCall,
     onToolResult,
     allowSubagents = true,
@@ -115,6 +116,7 @@ export async function runAgentTurn(
   const tools = toolDefinitionsFor({ allowSubagents, allowedTools });
 
   for (let step = 1; step <= config.maxSteps; step++) {
+    if (onModelRequest) onModelRequest({ step, maxSteps: config.maxSteps });
     const { message, usage } = await chatCompletion({
       config,
       messages: history,

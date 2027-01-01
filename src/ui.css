@@ -559,3 +559,37 @@
     .tool-sections { grid-template-columns: 1fr; }
     .tool-section + .tool-section { border-left: 0; border-top: 1px solid rgba(139,120,255,.13); }
   }
+  .activity-note {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    gap: 12px;
+    align-self: stretch;
+    max-width: 100%;
+    color: #aab7ca;
+  }
+  .activity-marker {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 4px;
+    color: #76e3e7;
+    font: 18px/1 "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+  }
+  .activity-note-body { width: min(100%, 1020px); min-width: 0; }
+  .activity-note .log-meta { margin-bottom: 4px; }
+  .activity-detail {
+    padding: 8px 11px;
+    border-left: 1px solid rgba(59,215,232,.33);
+    color: #aebbd0;
+    background: linear-gradient(90deg, rgba(59,215,232,.045), rgba(139,120,255,.035), transparent);
+    font-size: 11.5px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+  .activity-note.request_error .activity-marker { color: #fb7185; }
+  .activity-note.request_error .activity-detail { border-left-color: rgba(251,113,133,.5); color: #fecdd3; }
+  .tool-head .ok.active { color: #f3bd68; animation: activity-pulse 1.2s ease-in-out infinite alternate; }
+  @keyframes activity-pulse { from { opacity: .58; } to { opacity: 1; } }
+  @media (max-width: 760px) {
+    .activity-note { grid-template-columns: 24px minmax(0, 1fr); gap: 8px; }
+  }
