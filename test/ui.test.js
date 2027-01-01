@@ -88,7 +88,6 @@ test('web UI serves the page on localhost with the chat, composer, and status pa
     assert.match(html, /id="agentsList"/);
     assert.match(html, /id="agentForm"/);
     assert.match(html, /id="agentCancel"/);
-    assert.match(html, /agent-edit/);
     assert.match(html, /value="edit_file"/);
     assert.match(html, /id="sideNav"/);
     for (const view of ['dashboard', 'agents', 'workspace', 'marketplace', 'settings']) {
@@ -101,11 +100,25 @@ test('web UI serves the page on localhost with the chat, composer, and status pa
     assert.match(html, /id="settingSave"/);
     assert.match(html, /value="local"/);
     assert.match(html, /value="api"/);
-    assert.match(html, /\/api\/agents/);
-    assert.match(html, /\/api\/chat/);
-    assert.match(html, /\/api\/status/);
-    assert.match(html, /\/api\/settings/);
-    assert.doesNotMatch(html, /<\/script>\s*<\/script>/);
+    assert.match(html, /href="\/ui\.css"/);
+    assert.match(html, /src="\/ui-client\.js"/);
+
+    const cssRes = await fetch(new URL('/ui.css', ui.url));
+    assert.equal(cssRes.status, 200);
+    assert.match(cssRes.headers.get('content-type'), /text\/css/);
+    const css = await cssRes.text();
+    assert.match(css, /\.settings-form/);
+
+    const clientRes = await fetch(new URL('/ui-client.js', ui.url));
+    assert.equal(clientRes.status, 200);
+    assert.match(clientRes.headers.get('content-type'), /javascript/);
+    const client = await clientRes.text();
+    assert.match(client, /agent-edit/);
+    assert.match(client, /\/api\/agents/);
+    assert.match(client, /\/api\/chat/);
+    assert.match(client, /\/api\/status/);
+    assert.match(client, /\/api\/settings/);
+    assert.match(client, /submitSettings/);
   });
 });
 
